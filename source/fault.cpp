@@ -2757,7 +2757,7 @@ PetscScalar agingLaw_psi(const PetscScalar& psi, const PetscScalar& slipVel, con
   PetscScalar A = exp( (double) (f0-psi)/b );
   PetscScalar dstate = 0.;
   if ( !PetscIsInfReal(A) && b>1e-3 ) {
-    dstate = (PetscScalar) (b*v0/Dc)*( A - slipVel/v0 );
+    dstate = (PetscScalar) (b*v0/Dc)*( A - fabs(slipVel)/v0 ); // slip in either direction wears the contacts
   }
   assert(!PetscIsNanReal(dstate));
   assert(!PetscIsInfReal(dstate));
