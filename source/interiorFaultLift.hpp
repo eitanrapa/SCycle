@@ -38,11 +38,16 @@
  * the fault slips. w is then C2 only if A Ut matches that jump, [S] = S(iRow + 1) - S(iRow), so
  * c = -(A delta - [S])/(A q). In fully relaxed viscous regions [S] cancels most of A delta.
  *
- * The fault traction needs the kink of the stress, not of u. In an elastic body the two are the same,
- * [d(sxy)/dy] = mu c, but creeping rock relaxes the stress that the slip's curvature would leave, and
- * mu c then keeps growing with the slip while [d(sxy)/dy] = -[d(sxz)/dz] stays small. So traction() is
- * for elastic bodies and tractionFromStress() for the power law: it extrapolates sxy to the fault from
- * the row on each side with d(sxy)/dy = -d(sxz)/dz there, second order in the row spacing.
+ * traction() extrapolates sxy to the fault with the kink mu c, which is right in an elastic body only.
+ * Creeping rock relaxes the stress that the slip's curvature would leave, while mu c keeps growing with
+ * the slip: over thousands of years the friction law would get tens to hundreds of MPa too little above
+ * a locked tip. fluxTraction(), for the power law, is the force per area that the discrete momentum
+ * balance itself passes across the plane between rows iRow and iRow + 1. Summed over the rows up to iRow
+ * the balance A (u - U) = B gVxy + ... telescopes in y to the flux through that plane, so with P = 1 on
+ * those rows and 0 beyond (A is symmetric)
+ *     tau = sum over y of [ (A P - P (A 1)) (u - U) - (B^T P) gVxy ] / (H_z z_r),
+ * of which only the rows near the fault count (A 1 is the penalty of a base or surface that is held). Both blocks feel exactly this traction, so the force in the
+ * crust is the friction's; it is second order in the row spacing, with or without viscous strain.
  *
  * Requires mu continuous across the fault and the fault at least 6 rows from the y-boundaries
  * (the boundary closures of the y-operators span 6 rows).
@@ -66,6 +71,8 @@ public:
   Vec          _cFault, _Aq; // B+: c on the fault nodes, and (A q) on row _iRow (computed once)
   Vec          _halfDy2, _dy; // B+: (y - yf)^2 / 2 and y - yf (body fields)
   Vec          _work, _work2; // body work vectors
+  Vec          _W, _Wg;      // fluxTraction: A P and B^T P on the rows near the fault, 0 elsewhere (body fields)
+  Vec          _fluxNorm;    // fluxTraction: H_z z_r on the fault nodes
   Vec          _tauPlus, _cPlus, _muPlus; // fault-size work vectors (row _iRow + 1)
   PetscScalar  _dyPlus;      // y of row _iRow + 1 minus yf
   VecScatter   _fault2body;  // copies a fault vector (size Nz) into every row of a body field
@@ -84,9 +91,9 @@ public:
   PetscErrorCode correctStrain(Vec& gxy, SbpOps* sbp);
   // fault traction from the physical sxy: average of the two rows, less this lift's own dK/dy term
   PetscErrorCode traction(const Vec& sxy, const Vec& mu, Vec& tau);
-  // the same where the rock also creeps: the kink of sxy at the fault comes from force balance,
-  // d(sxy)/dy = -d(sxz)/dz, and not from the slip; dzSxz = D_z sxz (body field)
-  PetscErrorCode tractionFromStress(const Vec& sxy, const Vec& dzSxz, Vec& tau);
+  // the traction the momentum balance A u = B gVxy + C gVxz + ... passes across the fault (rock that also
+  // creeps); u and gVxy are body fields, and A and B are needed at the first call only
+  PetscErrorCode fluxTraction(const Vec& u, const Vec& gVxy, const Mat& A, const Mat& B, const Vec& mu, Vec& tau);
 
   // the row iRow such that y lies between rows iRow and iRow + 1, and the midpoint of those rows;
   // stops with a message if the fault would be closer than 6 rows to the left or right boundary

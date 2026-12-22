@@ -8,6 +8,7 @@ using namespace std;
 InteriorFaultLift::InteriorFaultLift(Domain& D, const PetscInt iRow, const bool kinkLift)
 : _D(&D), _iRow(iRow), _yFault(0.), _kinkLift(kinkLift),
   _step(NULL), _band(NULL), _Ut(NULL), _U(NULL), _c(NULL), _cFault(NULL), _Aq(NULL), _halfDy2(NULL), _dy(NULL), _work(NULL), _work2(NULL),
+  _W(NULL), _Wg(NULL), _fluxNorm(NULL),
   _tauPlus(NULL), _cPlus(NULL), _muPlus(NULL), _dyPlus(0.),
   _fault2body(NULL), _rowMinus(NULL), _rowPlus(NULL)
 {
@@ -95,6 +96,9 @@ InteriorFaultLift::~InteriorFaultLift()
   VecDestroy(&_dy);
   VecDestroy(&_work);
   VecDestroy(&_work2);
+  VecDestroy(&_W);
+  VecDestroy(&_Wg);
+  VecDestroy(&_fluxNorm);
   VecDestroy(&_tauPlus);
   VecDestroy(&_cPlus);
   VecDestroy(&_muPlus);
@@ -250,26 +254,60 @@ PetscErrorCode InteriorFaultLift::traction(const Vec& sxy, const Vec& mu, Vec& t
 }
 
 
-// Fault traction in a body that also creeps: sxy at the fault extrapolated from rows iRow and iRow + 1,
-// each half a row spacing away, with d(sxy)/dy = -d(sxz)/dz (force balance), averaged over the two sides:
-//   tau = (sxy- + sxy+)/2 + (dyPlus/2) (d(sxz+)/dz - d(sxz-)/dz).
-// Without the kink lift, the average alone (first order), as in traction().
-PetscErrorCode InteriorFaultLift::tractionFromStress(const Vec& sxy, const Vec& dzSxz, Vec& tau)
+// Fault traction where the rock also creeps: the flux of the discrete momentum balance through the fault
+// plane (see the header). B^T P sums over y to mu (H_z z_r), the flux of a unit strain, which gives the
+// norm without the operators' internals.
+PetscErrorCode InteriorFaultLift::fluxTraction(const Vec& u, const Vec& gVxy, const Mat& A, const Mat& B, const Vec& mu, Vec& tau)
 {
   PetscErrorCode ierr = 0;
-  ierr = VecScatterBegin(*_rowMinus,sxy,tau,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
-  ierr = VecScatterEnd(*_rowMinus,sxy,tau,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
-  ierr = VecScatterBegin(*_rowPlus,sxy,_tauPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
-  ierr = VecScatterEnd(*_rowPlus,sxy,_tauPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
-  ierr = VecAXPY(tau,1.0,_tauPlus); CHKERRQ(ierr);
-  ierr = VecScale(tau,0.5); CHKERRQ(ierr);
-  if (_kinkLift) {
-    ierr = VecScatterBegin(*_rowPlus,dzSxz,_tauPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
-    ierr = VecScatterEnd(*_rowPlus,dzSxz,_tauPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
-    ierr = VecScatterBegin(*_rowMinus,dzSxz,_cPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
-    ierr = VecScatterEnd(*_rowMinus,dzSxz,_cPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
-    ierr = VecAXPY(_tauPlus,-1.0,_cPlus); CHKERRQ(ierr);
-    ierr = VecAXPY(tau,0.5*_dyPlus,_tauPlus); CHKERRQ(ierr);
+  if (_W == NULL) {
+    ierr = VecDuplicate(_work,&_W); CHKERRQ(ierr);
+    ierr = VecDuplicate(_work,&_Wg); CHKERRQ(ierr);
+    ierr = VecDuplicate(_tauPlus,&_fluxNorm); CHKERRQ(ierr);
+    ierr = VecSet(_work,1.0); CHKERRQ(ierr);
+    ierr = VecAXPY(_work,-1.0,_step); CHKERRQ(ierr);                     // P
+    ierr = MatMult(A,_work,_W); CHKERRQ(ierr);
+    ierr = MatMultTranspose(B,_work,_Wg); CHKERRQ(ierr);
+    // only the flux in y belongs to the fault: where the base or the surface is held (a Dirichlet condition in z), A
+    // of a constant is its penalty, the same in A P on the rows of P, and is taken out
+    ierr = VecSet(_work2,1.0); CHKERRQ(ierr);
+    Vec A1;
+    ierr = VecDuplicate(_work,&A1); CHKERRQ(ierr);
+    ierr = MatMult(A,_work2,A1); CHKERRQ(ierr);
+    ierr = VecPointwiseMult(A1,A1,_work); CHKERRQ(ierr);
+    ierr = VecAXPY(_W,-1.0,A1); CHKERRQ(ierr);
+    ierr = VecDestroy(&A1); CHKERRQ(ierr);
+    // keep the rows near the fault: what is left at the y-boundaries is the flux through them
+    PetscInt Istart, Iend;
+    ierr = VecGetOwnershipRange(_W,&Istart,&Iend); CHKERRQ(ierr);
+    PetscScalar *w, *g;
+    ierr = VecGetArray(_W,&w); CHKERRQ(ierr);
+    ierr = VecGetArray(_Wg,&g); CHKERRQ(ierr);
+    for (PetscInt Ii = Istart; Ii < Iend; Ii++) {
+      const PetscInt iy = Ii/_D->_Nz;
+      if (iy < _iRow - 4 || iy > _iRow + 5) { w[Ii-Istart] = 0.0; g[Ii-Istart] = 0.0; }
+    }
+    ierr = VecRestoreArray(_W,&w); CHKERRQ(ierr);
+    ierr = VecRestoreArray(_Wg,&g); CHKERRQ(ierr);
+    // sum over y of B^T P = mu (H_z z_r), with mu on the fault the mean of the two rows
+    ierr = VecSet(_fluxNorm,0.0); CHKERRQ(ierr);
+    ierr = VecScatterBegin(_fault2body,_Wg,_fluxNorm,ADD_VALUES,SCATTER_REVERSE); CHKERRQ(ierr);
+    ierr = VecScatterEnd(_fault2body,_Wg,_fluxNorm,ADD_VALUES,SCATTER_REVERSE); CHKERRQ(ierr);
+    ierr = VecScatterBegin(*_rowMinus,mu,_muPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    ierr = VecScatterEnd(*_rowMinus,mu,_muPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    ierr = VecScatterBegin(*_rowPlus,mu,_tauPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    ierr = VecScatterEnd(*_rowPlus,mu,_tauPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    ierr = VecAXPY(_muPlus,1.0,_tauPlus); CHKERRQ(ierr);
+    ierr = VecScale(_muPlus,0.5); CHKERRQ(ierr);
+    ierr = VecPointwiseDivide(_fluxNorm,_fluxNorm,_muPlus); CHKERRQ(ierr);
   }
+  ierr = VecWAXPY(_work,-1.0,_U,u); CHKERRQ(ierr);                       // u - U
+  ierr = VecPointwiseMult(_work,_W,_work); CHKERRQ(ierr);
+  ierr = VecPointwiseMult(_work2,_Wg,gVxy); CHKERRQ(ierr);
+  ierr = VecAXPY(_work,-1.0,_work2); CHKERRQ(ierr);
+  ierr = VecSet(tau,0.0); CHKERRQ(ierr);
+  ierr = VecScatterBegin(_fault2body,_work,tau,ADD_VALUES,SCATTER_REVERSE); CHKERRQ(ierr);
+  ierr = VecScatterEnd(_fault2body,_work,tau,ADD_VALUES,SCATTER_REVERSE); CHKERRQ(ierr);
+  ierr = VecPointwiseDivide(tau,tau,_fluxNorm); CHKERRQ(ierr);
   return ierr;
 }

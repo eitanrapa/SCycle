@@ -141,10 +141,8 @@ public:
   // default: in the stage 4 test it changed the fault traction against the half-space by no more
   // than the half-space's own discretization error, and with it a fault that never slips still
   // perturbs the solution (its estimate of the jump includes the smooth change over one row). It
-  // affects only the displacement: the traction comes from the stress (tractionFromStress). Over
-  // 4000 yr of creep above a fading fault base, 0 agrees with the half-space better than 1.
+  // affects the displacement only: the traction is the momentum balance's own (fluxTraction).
   int                             _interiorFaultKinkSource;
-  Vec                             _dzSxz = NULL; // d(sxz)/dz (body field) for the interior faults' traction
 
   // multi-fault outputs, on by default with interior faults (see StrikeSlip_LinearElastic_qd)
   int                             _computeSurfVel, _strideSeries;
