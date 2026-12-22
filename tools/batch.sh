@@ -9,7 +9,7 @@
 # Usage:
 #   tools/batch.sh start  <dir> [-j N] [-n R] [--wait]
 #       start every run that is neither running nor done, at most N at a time (default: all at once),
-#       each on R MPI ranks (default 1). Run it again after a stop or a reboot: each run continues
+#       each on R MPI ranks (default: as at the batch's last start, else 1). Run it again after a stop or a reboot: each run continues
 #       from its last checkpoint. --wait stays in the foreground until the runs end (for the job
 #       script of a scheduler such as Slurm).
 #   tools/batch.sh status <dir>     state, step and simulated time of each run
@@ -81,7 +81,8 @@ state_of() {
 }
 
 start() {
-  local jobs=0 np=1 wait=0 in p s pending=()
+  local jobs=0 np wait=0 in p s pending=() live=0
+  np=$(cat "$dir/queue.np" 2> /dev/null); np=${np:-1}   # ranks per run: those of the last start
   while [[ $# -gt 0 ]]; do
     case $1 in
       -j) jobs=$2; shift 2 ;;
@@ -109,6 +110,7 @@ start() {
   for in in "${inputs[@]}"; do
     s=$(state_of "$in")
     case $s in
+      running) live=$((live + 1)); echo "$(name_of "$in"): running" ;;
       new) pending+=("$in"); echo "$(name_of "$in"): start" ;;
       stopped) pending+=("$in"); echo "$(name_of "$in"): resume" ;;
       failed) p=$(prefix_of "$in")
@@ -121,7 +123,10 @@ start() {
   local cores; cores=$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 0)
   (( cores > 0 && jobs * np > cores )) && echo "note: up to $((jobs * np)) processes on $cores cores"
 
+  (( live > 0 )) && echo "note: $live run(s) of this batch are already running, beside the $jobs this queue starts"
+
   printf '%s\n' "${pending[@]}" > "$dir/queue.txt"
+  echo "$np" > "$dir/queue.np"
   if (( wait )); then
     bash "$self" _queue "$dir" "$jobs" "$np" < /dev/null
     status
@@ -166,6 +171,9 @@ stop() {
   for in in "${inputs[@]}"; do
     p=$(prefix_of "$in") || continue
     alive "${p}run.pid" "$in" || continue
+    if [[ -n $(find "${p}run.stopping" -mmin -10 2> /dev/null) ]]; then
+      running+=("$in"); continue   # asked already: a second signal would end it at once, without a checkpoint
+    fi
     touch "${p}run.stopping"   # tells the run's wrapper that this exit is a stop, not a failure
     # signal SCycle itself, every rank of it, rather than an MPI launcher, which may kill the ranks
     # before they have closed their files

@@ -77,13 +77,10 @@ def alive(pidfile, inp):
 
 
 def batch_finished(batch):
-    """True when every input of the batch has run.exit 0 and none is running."""
+    """True when every run of the batch has ended (run.exit written, whatever the status) and none is running."""
     for inp in sorted(glob.glob(os.path.join(batch, '*.in'))):
         p = output_dir(inp)
-        try:
-            if open(p + 'run.exit').read().strip() != '0':
-                return False
-        except OSError:
+        if not os.path.exists(p + 'run.exit'):
             return False
         if alive(p + 'run.pid', inp):
             return False
@@ -128,6 +125,7 @@ def main():
             pid = alive(p + 'run.pid', inp)
             if not done or pid is None:
                 continue
+            open(p + 'run.stopping', 'w').close()   # so that batch.sh stop does not signal it again
             os.kill(pid, signal.SIGTERM)
             for _ in range(600):
                 if alive(p + 'run.pid', inp) is None:
