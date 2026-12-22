@@ -812,7 +812,8 @@ double startTime = MPI_Wtime();
   // ensure time step does not exceed limits: Maxwell time, and characteristic time step of grain size evolution
   PetscScalar maxTimeStep_tot, maxDeltaT_momBal = 0.0;
   ierr =  _material->computeMaxTimeStep(maxDeltaT_momBal);              CHKERRQ(ierr);
-  maxTimeStep_tot = min(_maxDeltaT,0.9*maxDeltaT_momBal);
+  // creep with stress exponent n is stable for n dt/(Maxwell time) up to 4.2 with RK43 and 2.5 with RK32
+  maxTimeStep_tot = min(_maxDeltaT,(_timeIntegrator.compare(0,4,"RK32") == 0 ? 0.6 : 0.9)*maxDeltaT_momBal);
 
   if (_evolveGrainSize == 1 && _grainDist->_grainSizeEvType == "transient") {
     PetscScalar maxDeltaT_grainSizeEv = 0;
