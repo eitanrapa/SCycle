@@ -79,7 +79,7 @@ PressureEq::PressureEq(Domain &D, const string& name)
     setVec(_p, _z, _pVals, _pDepths);
   }
 
-  if (_D->_restartFromChkpt) { loadCheckpoint(); }
+  if (_D->_restartFromChkpt) { PetscErrorCode ierr = loadCheckpoint(); CHKERRABORT(PETSC_COMM_WORLD,ierr); }
   else { loadFieldsFromFiles(); }
 
   #if VERBOSE > 1

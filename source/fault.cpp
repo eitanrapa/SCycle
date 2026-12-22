@@ -921,7 +921,7 @@ Fault_qd::Fault_qd(Domain &D, VecScatter& scatter2fault, const int& faultTypeSca
   setEtaScale(_etaScale);
 
   if (_D->_restartFromChkpt) {
-    loadCheckpoint();
+    PetscErrorCode ierrChkpt = loadCheckpoint(); CHKERRABORT(PETSC_COMM_WORLD,ierrChkpt);
   }
   else if (_D->_restartFromChkptSS) {
     loadCheckpointSS();
@@ -1688,7 +1688,7 @@ Fault_fd::Fault_fd(Domain &D, VecScatter& scatter2fault, const int& faultTypeSca
   loadSettings(_inputFile);
   setFields();
   if (_D->_restartFromChkpt) {
-    loadCheckpoint();
+    PetscErrorCode ierrChkpt = loadCheckpoint(); CHKERRABORT(PETSC_COMM_WORLD,ierrChkpt);
   }
   else if (_D->_restartFromChkptSS) {
     loadCheckpointSS();

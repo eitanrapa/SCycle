@@ -61,7 +61,7 @@ LinearElastic::LinearElastic(Domain&D,string bcRTtype,string bcTTtype,string bcL
   checkInput();
   allocateFields();
   setMaterialParameters();
-  if (_D->_restartFromChkpt) { loadCheckpoint(); }
+  if (_D->_restartFromChkpt) { PetscErrorCode ierr = loadCheckpoint(); CHKERRABORT(PETSC_COMM_WORLD,ierr); }
   else { loadFieldsFromFiles(); }
 
   double startMatrix = MPI_Wtime();

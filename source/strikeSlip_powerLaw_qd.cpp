@@ -48,7 +48,7 @@ StrikeSlip_PowerLaw_qd::StrikeSlip_PowerLaw_qd(Domain&D)
 
   _dropSSIndex = (_guessSteadyStateICs == 1); // read before a restart clears _guessSteadyStateICs
   if (_D->_restartFromChkpt) {
-    loadCheckpoint();
+    PetscErrorCode ierrChkpt = loadCheckpoint(); CHKERRABORT(PETSC_COMM_WORLD,ierrChkpt);
     _guessSteadyStateICs = 0;
   }
   if (_D->_restartFromChkptSS) {

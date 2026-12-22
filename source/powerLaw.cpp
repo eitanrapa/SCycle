@@ -58,7 +58,7 @@ PowerLaw::PowerLaw(Domain& D,std::string bcRType,std::string bcTType,std::string
   }
 
   if (_D->_restartFromChkpt) {
-    loadCheckpoint();
+    PetscErrorCode ierrChkpt = loadCheckpoint(); CHKERRABORT(PETSC_COMM_WORLD,ierrChkpt);
   }
   else if (_D->_restartFromChkptSS) {
     loadCheckpointSS();
@@ -2291,29 +2291,29 @@ double startTime = MPI_Wtime();
     ierr = VecLoad(_dgVwork_disl,viewer);                               CHKERRQ(ierr);
   }
 
-  if (_wPlasticity.compare("yes")==0) {_plastic->loadCheckpoint(viewer); }
+  if (_wPlasticity.compare("yes")==0) { ierr = _plastic->loadCheckpoint(viewer); CHKERRQ(ierr); }
   if (_wDissPrecCreep.compare("yes")==0) {
-    _dp->loadCheckpoint(viewer);
+    ierr = _dp->loadCheckpoint(viewer); CHKERRQ(ierr);
     ierr = PetscViewerHDF5PushGroup(viewer, "/momBal/dissolutionPrecipitationCreep");CHKERRQ(ierr);
     ierr = VecLoad(_dp->_invEffVisc,viewer);                          CHKERRQ(ierr);
     if (_dgVdev_dp != NULL) { ierr = VecLoad(_dgVdev_dp,viewer); CHKERRQ(ierr); } // phase segregation
     ierr = PetscViewerHDF5PopGroup(viewer);                             CHKERRQ(ierr);
   }
   if (_wDislCreep.compare("yes")==0) {
-    _disl->loadCheckpoint(viewer);
+    ierr = _disl->loadCheckpoint(viewer); CHKERRQ(ierr);
     ierr = PetscViewerHDF5PushGroup(viewer, "/momBal/dislocationCreep");CHKERRQ(ierr);
     ierr = VecLoad(_dgVdev_disl,viewer);                                CHKERRQ(ierr);
     ierr = VecLoad(_disl->_invEffVisc,viewer);                          CHKERRQ(ierr);
     ierr = PetscViewerHDF5PopGroup(viewer);                             CHKERRQ(ierr);
   }
   if (_wDislCreep2.compare("yes")==0) {
-    _disl2->loadCheckpoint(viewer);
+    ierr = _disl2->loadCheckpoint(viewer); CHKERRQ(ierr);
     ierr = PetscViewerHDF5PushGroup(viewer, "/momBal/dislocationCreep2");CHKERRQ(ierr);
     ierr = VecLoad(_disl2->_invEffVisc,viewer);                          CHKERRQ(ierr);
     ierr = PetscViewerHDF5PopGroup(viewer);                             CHKERRQ(ierr);
   }
   if (_wDiffCreep.compare("yes")==0) {
-    _diff->loadCheckpoint(viewer);
+    ierr = _diff->loadCheckpoint(viewer); CHKERRQ(ierr);
     ierr = PetscViewerHDF5PushGroup(viewer, "/momBal/diffusionCreep");          CHKERRQ(ierr);
     ierr = VecLoad(_grainSize,viewer);                                  CHKERRQ(ierr);
     ierr = VecLoad(_diff->_invEffVisc,viewer);                          CHKERRQ(ierr);
@@ -2353,11 +2353,11 @@ double startTime = MPI_Wtime();
   ierr = VecLoad(_cs,viewer);                                           CHKERRQ(ierr);
   ierr = VecLoad(_wetDist,viewer);                                           CHKERRQ(ierr);
   ierr = PetscViewerHDF5PopGroup(viewer);                               CHKERRQ(ierr);
-  if (_wPlasticity.compare("yes")==0) {_plastic->loadCheckpoint(viewer); }
-  if (_wDissPrecCreep.compare("yes")==0) { _dp->loadCheckpoint(viewer); }
-  if (_wDislCreep.compare("yes")==0) { _disl->loadCheckpoint(viewer); }
-  if (_wDislCreep2.compare("yes")==0) { _disl2->loadCheckpoint(viewer); }
-  if (_wDiffCreep.compare("yes")==0) { _diff->loadCheckpoint(viewer); }
+  if (_wPlasticity.compare("yes")==0) { ierr = _plastic->loadCheckpoint(viewer); CHKERRQ(ierr); }
+  if (_wDissPrecCreep.compare("yes")==0) { ierr = _dp->loadCheckpoint(viewer); CHKERRQ(ierr); }
+  if (_wDislCreep.compare("yes")==0) { ierr = _disl->loadCheckpoint(viewer); CHKERRQ(ierr); }
+  if (_wDislCreep2.compare("yes")==0) { ierr = _disl2->loadCheckpoint(viewer); CHKERRQ(ierr); }
+  if (_wDiffCreep.compare("yes")==0) { ierr = _diff->loadCheckpoint(viewer); CHKERRQ(ierr); }
   PetscViewerDestroy(&viewer);
 
   fileName = _outputDir + "data_steadyState.h5";

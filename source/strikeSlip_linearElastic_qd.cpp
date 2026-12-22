@@ -41,7 +41,7 @@ StrikeSlip_LinearElastic_qd::StrikeSlip_LinearElastic_qd(Domain &D)
   allocateFields();
 
   if (_D->_restartFromChkpt) {
-    loadCheckpoint();
+    PetscErrorCode ierrChkpt = loadCheckpoint(); CHKERRABORT(PETSC_COMM_WORLD,ierrChkpt);
     _guessSteadyStateICs = 0;
   }
 

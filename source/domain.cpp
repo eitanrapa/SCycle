@@ -44,7 +44,7 @@ Domain::Domain(const char *file)
   // Restart from <outputDir>checkpoint.h5 if requested and present, otherwise from a previous
   // steady-state iteration if requested and present, otherwise build the grid from the input.
   // Each loader clears its flag when its files are missing.
-  if (_restartFromChkpt) { loadCheckpoint(); }
+  if (_restartFromChkpt) { PetscErrorCode ierr = loadCheckpoint(); CHKERRABORT(PETSC_COMM_WORLD,ierr); }
   if (_restartFromChkpt) { _restartFromChkptSS = 0; } // a full checkpoint supersedes a steady-state restart
   else if (_restartFromChkptSS) { loadCheckpointSS(); }
   if (!_restartFromChkpt && !_restartFromChkptSS) { setFields(); }
