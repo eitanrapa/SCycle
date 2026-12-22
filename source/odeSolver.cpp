@@ -742,6 +742,8 @@ PetscErrorCode RK32::loadCheckpoint(const std::string inputDir)
     // mediator's timeMonitor sets a new one (older checkpoints lack it and keep the input maxDeltaT)
     const PetscScalar maxDeltaT0 = _maxDeltaT;
     ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "maxDeltaT", PETSC_SCALAR, &maxDeltaT0, &_maxDeltaT); CHKERRQ(ierr);
+    _maxDeltaT = min(_maxDeltaT,maxDeltaT0);                 // an input that lowers it holds from the first step
+    _deltaT = _newDeltaT = max(_minDeltaT,min(_newDeltaT,_maxDeltaT));
   }
   ierr = PetscViewerHDF5PopGroup(viewer);                                                              CHKERRQ(ierr);
   ierr = PetscViewerDestroy(&viewer);                                    CHKERRQ(ierr);
@@ -994,9 +996,9 @@ PetscErrorCode RK43::setTimeStepBounds(const PetscReal minDeltaT, const PetscRea
   double startTime = MPI_Wtime();
   _minDeltaT = minDeltaT;
   _maxDeltaT = maxDeltaT;
+  _newDeltaT = max(_minDeltaT,min(_newDeltaT,_maxDeltaT)); // the next step was chosen under the old bounds
   _runTime += MPI_Wtime() - startTime;
 
-  _newDeltaT = max(_minDeltaT,min(_newDeltaT,_maxDeltaT)); // the next step was chosen under the old bounds
   #if VERBOSE > 1
     PetscPrintf(PETSC_COMM_WORLD,"Ending RK43::setTimeStepBounds in odeSolver.cpp.\n");
   #endif
@@ -1382,6 +1384,8 @@ PetscErrorCode RK43::loadCheckpoint(const std::string inputDir)
     // mediator's timeMonitor sets a new one (older checkpoints lack it and keep the input maxDeltaT)
     const PetscScalar maxDeltaT0 = _maxDeltaT;
     ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "maxDeltaT", PETSC_SCALAR, &maxDeltaT0, &_maxDeltaT); CHKERRQ(ierr);
+    _maxDeltaT = min(_maxDeltaT,maxDeltaT0);                 // an input that lowers it holds from the first step
+    _deltaT = _newDeltaT = max(_minDeltaT,min(_newDeltaT,_maxDeltaT));
   }
   ierr = PetscViewerHDF5PopGroup(viewer);                                                              CHKERRQ(ierr);
   ierr = PetscViewerDestroy(&viewer);                                    CHKERRQ(ierr);

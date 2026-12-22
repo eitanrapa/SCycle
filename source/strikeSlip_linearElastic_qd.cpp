@@ -658,18 +658,19 @@ PetscErrorCode StrikeSlip_LinearElastic_qd::timeMonitor(PetscScalar time, PetscS
 
   _stepCount = stepCount;
 
-  // implicit cohesion: bound the next step so that its destruction by slip is resolved
+  // bound the next step: by the input (a restart may have changed it), and with implicit cohesion so that its
+  // destruction by slip is resolved
   if (_quadImex != NULL) {
-    bool bound = false;
     PetscScalar maxStep = _maxDeltaT;
     for (size_t i = 0; i < _faults.size(); i++) {
       if (_faults[i]->_cohesionEvolution != "implicit") { continue; }
       PetscScalar dt = 0;
       ierr = _faults[i]->cohesionMaxTimeStep(dt); CHKERRQ(ierr);
-      maxStep = min(maxStep,PetscMax(dt,_minDeltaT)); bound = true;
+      maxStep = min(maxStep,PetscMax(dt,_minDeltaT));
     }
-    if (bound) { ierr = _quadImex->setTimeStepBounds(_minDeltaT,maxStep); CHKERRQ(ierr); }
+    ierr = _quadImex->setTimeStepBounds(_minDeltaT,maxStep); CHKERRQ(ierr);
   }
+  else if (_quadEx != NULL) { ierr = _quadEx->setTimeStepBounds(_minDeltaT,_maxDeltaT); CHKERRQ(ierr); }
   _deltaT = deltaT;
   _currTime = time;
 
