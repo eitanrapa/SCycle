@@ -239,6 +239,7 @@ PetscErrorCode RK32_WBE::setTimeStepBounds(const PetscReal minDeltaT, const Pets
   double startTime = MPI_Wtime();
   _minDeltaT = minDeltaT;
   _maxDeltaT = maxDeltaT;
+  _newDeltaT = max(_minDeltaT,min(_newDeltaT,_maxDeltaT)); // the next step was chosen under the old bounds
   _runTime += MPI_Wtime() - startTime;
 #if VERBOSE > 1
   PetscPrintf(PETSC_COMM_WORLD,"Ending RK32_WBE::setTimeStepBounds in odeSolverImex.cpp.\n");
@@ -828,6 +829,7 @@ PetscErrorCode RK43_WBE::setTimeStepBounds(const PetscReal minDeltaT, const Pets
   _maxDeltaT = maxDeltaT;
   _runTime += MPI_Wtime() - startTime;
 #if VERBOSE > 1
+  _newDeltaT = max(_minDeltaT,min(_newDeltaT,_maxDeltaT)); // the next step was chosen under the old bounds
   PetscPrintf(PETSC_COMM_WORLD,"Ending RK43_WBE::setTimeStepBounds in odeSolverImex.cpp.\n");
 #endif
   return 0;
