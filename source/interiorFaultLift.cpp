@@ -248,3 +248,28 @@ PetscErrorCode InteriorFaultLift::traction(const Vec& sxy, const Vec& mu, Vec& t
   }
   return ierr;
 }
+
+
+// Fault traction in a body that also creeps: sxy at the fault extrapolated from rows iRow and iRow + 1,
+// each half a row spacing away, with d(sxy)/dy = -d(sxz)/dz (force balance), averaged over the two sides:
+//   tau = (sxy- + sxy+)/2 + (dyPlus/2) (d(sxz+)/dz - d(sxz-)/dz).
+// Without the kink lift, the average alone (first order), as in traction().
+PetscErrorCode InteriorFaultLift::tractionFromStress(const Vec& sxy, const Vec& dzSxz, Vec& tau)
+{
+  PetscErrorCode ierr = 0;
+  ierr = VecScatterBegin(*_rowMinus,sxy,tau,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+  ierr = VecScatterEnd(*_rowMinus,sxy,tau,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+  ierr = VecScatterBegin(*_rowPlus,sxy,_tauPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+  ierr = VecScatterEnd(*_rowPlus,sxy,_tauPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+  ierr = VecAXPY(tau,1.0,_tauPlus); CHKERRQ(ierr);
+  ierr = VecScale(tau,0.5); CHKERRQ(ierr);
+  if (_kinkLift) {
+    ierr = VecScatterBegin(*_rowPlus,dzSxz,_tauPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    ierr = VecScatterEnd(*_rowPlus,dzSxz,_tauPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    ierr = VecScatterBegin(*_rowMinus,dzSxz,_cPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    ierr = VecScatterEnd(*_rowMinus,dzSxz,_cPlus,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    ierr = VecAXPY(_tauPlus,-1.0,_cPlus); CHKERRQ(ierr);
+    ierr = VecAXPY(tau,0.5*_dyPlus,_tauPlus); CHKERRQ(ierr);
+  }
+  return ierr;
+}

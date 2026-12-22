@@ -250,6 +250,7 @@ StrikeSlip_PowerLaw_qd::~StrikeSlip_PowerLaw_qd()
   _faults.clear();     _fault = NULL;
   for (size_t i = 0; i < _lifts.size(); i++) { delete _lifts[i]; }
   _lifts.clear();
+  VecDestroy(&_dzSxz);
   VecDestroy(&_vel);
   VecDestroy(&_rhsVel);
   VecDestroy(&_viscSourceRate);
@@ -1337,7 +1338,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::d_dt(const PetscScalar time,const map<str
       ierr = VecScatterBegin(*f->_body2fault, _material->_sxy, f->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
       ierr = VecScatterEnd(*f->_body2fault, _material->_sxy, f->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
     }
-    else { ierr = _lifts[i]->traction(_material->_sxy, _material->_mu, f->_tauQSP); CHKERRQ(ierr); }
+    else { ierr = _lifts[i]->tractionFromStress(_material->_sxy, _dzSxz, f->_tauQSP); CHKERRQ(ierr); }
   }
 
   if (_hydraulicCoupling=="coupled") {
@@ -1445,7 +1446,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::d_dt(const PetscScalar time,const map<str
       ierr = VecScatterBegin(*f->_body2fault, _material->_sxy, f->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
       ierr = VecScatterEnd(*f->_body2fault, _material->_sxy, f->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
     }
-    else { ierr = _lifts[i]->traction(_material->_sxy, _material->_mu, f->_tauQSP); CHKERRQ(ierr); }
+    else { ierr = _lifts[i]->tractionFromStress(_material->_sxy, _dzSxz, f->_tauQSP); CHKERRQ(ierr); }
     ierr = f->d_dt(time,varEx,dvarEx); CHKERRQ(ierr); // sets rates for slip and state
   }
 
@@ -1566,6 +1567,12 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::solveMomentumBalance(const PetscScalar ti
   ierr = _material->computeTotalStrains(); CHKERRQ(ierr);
   ierr = _material->computeStresses(); CHKERRQ(ierr);
   ierr = _material->computeViscosity(_material->_effViscCap); CHKERRQ(ierr);
+
+  // interior faults take their traction from the stress around them (InteriorFaultLift::tractionFromStress)
+  if (!_interiorFaultNames.empty()) {
+    if (_dzSxz == NULL) { ierr = VecDuplicate(_material->_sxy,&_dzSxz); CHKERRQ(ierr); ierr = VecSet(_dzSxz,0.0); CHKERRQ(ierr); }
+    if (_D->_Nz > 1) { ierr = _material->_sbp->Dz(_material->_sxz,_dzSxz); CHKERRQ(ierr); }
+  }
 
   // compute viscous strain rates
   //~ Vec gVxy = varEx.find("gVxy")->second;
