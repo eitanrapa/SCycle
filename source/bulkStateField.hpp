@@ -25,6 +25,12 @@ class PowerLaw;
  * <prefix>eTest (1/s, off when negative): the law is driven by the prescribed strain rate
  * eTest (1 + eTestAmp sin(2 pi t/eTestPeriod)) instead of its driving strain rate (drivingRate), for the
  * analytic unit tests.
+ * <prefix>averageWidth (km, default 0): the law sees the driving strain rate averaged across y with Gaussian
+ * weights of this standard deviation. A law that weakens where it is strained has no width of its own: at a
+ * uniform stress every point evolves alone, so the shear collapses to a strand whose width and place follow
+ * from the initial state, the grid and numerical noise. The average gives the strand a width (a few times
+ * this) that must span several cells; with it the strand settles in the middle of its weak band whatever
+ * it started from.
  */
 
 // what the laws may use, at the current rate evaluation
@@ -56,6 +62,8 @@ public:
   Vec          _e;                      // the driving strain rate of the last evaluation (1/s)
   std::vector<double> _initVals, _initDepths;
   PetscScalar  _eTest, _eTestAmp, _eTestPeriod;
+  PetscScalar  _averageWidth;           // (km) standard deviation of the average of _e across y, 0: none
+  Mat          _average;                // its weights, one row per node (rows sum to 1); NULL without it
 
   BulkStateField(Domain& D, const std::string& name, const std::string& prefix, const std::string& symbol);
   virtual ~BulkStateField();
@@ -100,6 +108,7 @@ protected:
   PetscErrorCode setup();
   // _e = drivingRate * 1e-3 (1/s), or the test rate
   PetscErrorCode drivingStrainRate(const BulkInputs& in);
+  PetscErrorCode setupAverage();
 };
 
 // Stops with a message if the input file turns on a bulk state field (hard_type, water_type, ...)

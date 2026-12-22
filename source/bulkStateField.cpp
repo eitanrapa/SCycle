@@ -13,7 +13,7 @@ BulkStateField::BulkStateField(Domain& D, const string& name, const string& pref
 : _D(&D), _file(D._file), _delim(D._delim), _inputDir(D._inputDir), _outputDir(D._outputDir),
   _name(name), _prefix(prefix), _symbol(symbol), _type("off"),
   _state(NULL), _rate(NULL), _e(NULL),
-  _eTest(-1.0), _eTestAmp(0.0), _eTestPeriod(1.0)
+  _eTest(-1.0), _eTestAmp(0.0), _eTestPeriod(1.0), _averageWidth(0.0), _average(NULL)
 {}
 
 
@@ -22,6 +22,7 @@ BulkStateField::~BulkStateField()
   VecDestroy(&_state);
   VecDestroy(&_rate);
   VecDestroy(&_e);
+  MatDestroy(&_average);
 }
 
 
@@ -49,6 +50,7 @@ bool BulkStateField::parseCommon(const string& var, const string& rhs, const str
   else if (var == _prefix + "eTest") { _eTest = atof(rhs.c_str()); }
   else if (var == _prefix + "eTestAmp") { _eTestAmp = atof(rhs.c_str()); }
   else if (var == _prefix + "eTestPeriod") { _eTestPeriod = atof(rhs.c_str()); }
+  else if (var == _prefix + "averageWidth") { _averageWidth = atof(rhs.c_str()); }
   else { return false; }
   return true;
 }
@@ -77,6 +79,12 @@ PetscErrorCode BulkStateField::setup()
   ierr = VecDuplicate(_D->_y,&_e); CHKERRQ(ierr);
   ierr = VecSet(_e,0.0); CHKERRQ(ierr);
 
+  if (_averageWidth < 0) {
+    PetscPrintf(PETSC_COMM_WORLD,"Error: %saverageWidth must be 0 (no average) or a width in km.\n",_prefix.c_str());
+    assert(0);
+  }
+  if (_averageWidth > 0 && _D->_Ny > 1) { ierr = setupAverage(); CHKERRQ(ierr); }
+
   // initial state: depth profile (or the default), then a file, then (on a restart) the checkpoint
   if (_initVals.size() > 0) { ierr = setVec(_state,_D->_z,_initVals,_initDepths); CHKERRQ(ierr); }
   else { ierr = initialDefault(_state); CHKERRQ(ierr); }
@@ -99,6 +107,60 @@ PetscErrorCode BulkStateField::clamp() { return 0; }
 PetscErrorCode BulkStateField::initialDefault(Vec& state) { return VecSet(state,0.0); }
 
 
+// Weights of the average across y: exp(-(y' - y)^2/(2 w^2)) times the cell's width, to 4 w on either side, each
+// row scaled to a sum of 1, so that a uniform rate stays as it is.
+PetscErrorCode BulkStateField::setupAverage()
+{
+  PetscErrorCode ierr = 0;
+  const PetscInt Ny = _D->_Ny, Nz = _D->_Nz;
+  // y of every grid row on every rank (y along the top boundary is Domain::_z0)
+  vector<PetscScalar> y(Ny), dy(Ny);
+  {
+    VecScatter toAll; Vec yAll;
+    ierr = VecScatterCreateToAll(_D->_z0,&toAll,&yAll); CHKERRQ(ierr);
+    ierr = VecScatterBegin(toAll,_D->_z0,yAll,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    ierr = VecScatterEnd(toAll,_D->_z0,yAll,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    const PetscScalar *a;
+    ierr = VecGetArrayRead(yAll,&a); CHKERRQ(ierr);
+    for (PetscInt i = 0; i < Ny; i++) { y[i] = a[i]; }
+    ierr = VecRestoreArrayRead(yAll,&a); CHKERRQ(ierr);
+    ierr = VecScatterDestroy(&toAll); CHKERRQ(ierr);
+    ierr = VecDestroy(&yAll); CHKERRQ(ierr);
+  }
+  for (PetscInt i = 0; i < Ny; i++) { dy[i] = 0.5*(y[min(i+1,Ny-1)] - y[max(i-1,(PetscInt) 0)]); }
+  PetscScalar smallest = PETSC_MAX_REAL;
+  for (PetscInt i = 0; i < Ny - 1; i++) { smallest = PetscMin(smallest,y[i+1] - y[i]); }
+  if (smallest > _averageWidth) {
+    PetscPrintf(PETSC_COMM_WORLD,"Warning: %saverageWidth = %g km is smaller than every cell (%g km): it has no effect.\n",_prefix.c_str(),_averageWidth,smallest);
+  }
+
+  PetscInt lo, hi, most = 1;
+  ierr = VecGetOwnershipRange(_state,&lo,&hi); CHKERRQ(ierr);
+  vector<PetscInt> first(Ny), last(Ny);
+  for (PetscInt i = 0; i < Ny; i++) {
+    PetscInt a = i, b = i;
+    while (a > 0 && y[i] - y[a-1] <= 4.0*_averageWidth) { a--; }
+    while (b < Ny - 1 && y[b+1] - y[i] <= 4.0*_averageWidth) { b++; }
+    first[i] = a; last[i] = b; most = max(most,b - a + 1);
+  }
+  ierr = MatCreateAIJ(PETSC_COMM_WORLD,hi-lo,hi-lo,Ny*Nz,Ny*Nz,min(most,hi-lo),NULL,most,NULL,&_average); CHKERRQ(ierr);
+  vector<PetscInt> cols(most); vector<PetscScalar> vals(most);
+  for (PetscInt Ii = lo; Ii < hi; Ii++) {
+    const PetscInt i = Ii/Nz, k = Ii%Nz, n = last[i] - first[i] + 1;
+    PetscScalar sum = 0;
+    for (PetscInt j = 0; j < n; j++) {
+      const PetscScalar d = (y[first[i]+j] - y[i])/_averageWidth;
+      cols[j] = (first[i] + j)*Nz + k; vals[j] = exp(-0.5*d*d)*dy[first[i]+j]; sum += vals[j];
+    }
+    for (PetscInt j = 0; j < n; j++) { vals[j] /= sum; }
+    ierr = MatSetValues(_average,1,&Ii,n,cols.data(),vals.data(),INSERT_VALUES); CHKERRQ(ierr);
+  }
+  ierr = MatAssemblyBegin(_average,MAT_FINAL_ASSEMBLY); CHKERRQ(ierr);
+  ierr = MatAssemblyEnd(_average,MAT_FINAL_ASSEMBLY); CHKERRQ(ierr);
+  return ierr;
+}
+
+
 PetscErrorCode BulkStateField::drivingStrainRate(const BulkInputs& in)
 {
   PetscErrorCode ierr = 0;
@@ -109,7 +171,8 @@ PetscErrorCode BulkStateField::drivingStrainRate(const BulkInputs& in)
   else {
     const Vec rate = drivingRate(in);
     if (rate == NULL) { SETERRQ(PETSC_COMM_WORLD,PETSC_ERR_ARG_NULL,"%s: its driving strain rate is not computed",_name.c_str()); }
-    ierr = VecCopy(rate,_e); CHKERRQ(ierr);
+    if (_average != NULL) { ierr = MatMult(_average,rate,_e); CHKERRQ(ierr); }
+    else { ierr = VecCopy(rate,_e); CHKERRQ(ierr); }
     ierr = VecScale(_e,1e-3); CHKERRQ(ierr); // 1e-3/s -> 1/s
   }
   return ierr;
@@ -177,6 +240,7 @@ PetscErrorCode BulkStateField::writeContext(PetscViewer& viewer)
   ierr = PetscViewerFileSetMode(ascii,FILE_MODE_WRITE); CHKERRQ(ierr);
   ierr = PetscViewerFileSetName(ascii,str.c_str()); CHKERRQ(ierr);
   ierr = PetscViewerASCIIPrintf(ascii,"%stype = %s\n",_prefix.c_str(),_type.c_str()); CHKERRQ(ierr);
+  ierr = PetscViewerASCIIPrintf(ascii,"%saverageWidth = %.15e # (km) of the driving strain rate across y, 0: none\n",_prefix.c_str(),_averageWidth); CHKERRQ(ierr);
   if (_eTest >= 0) {
     ierr = PetscViewerASCIIPrintf(ascii,"%seTest = %.15e # (1/s) test: prescribed driving strain rate\n",_prefix.c_str(),_eTest); CHKERRQ(ierr);
     ierr = PetscViewerASCIIPrintf(ascii,"%seTestAmp = %.15e\n",_prefix.c_str(),_eTestAmp); CHKERRQ(ierr);
