@@ -31,7 +31,7 @@ builds there exceeds b_c, given a fast fabric (r of 0.03 or less).
   python3 tools/zero_d_trading.py --laws implemented --input data/stage5_batch2/alt8.in --efull 5e-13
   python3 tools/zero_d_trading.py --laws implemented --scan    # the regime table over beta, Xf, a, Xh and r
 """
-import argparse, itertools
+import argparse, itertools, sys
 import numpy as np
 
 
@@ -121,6 +121,8 @@ def keys_from_input(path, efull):
     tauC = float(k['fabric_tauC0']) if fab else None
     tauR = float(k['hard_tauR0']) if hard else (100*tauC if fab else 1.0)
     tauC = tauC or tauR/100
+    left = [q for q in ('water_type', 'seg_type', 'cement_type', 'pt_type') if k.get(q, 'off').split()[0] != 'off'] + (['fabric_anisotropic'] if k.get('fabric_anisotropic', '0').split()[0] == '1' else [])
+    if left: print('note: the two-root model has only hardening and an isotropic fabric; this input also has %s, left out here' % ', '.join(left), file=sys.stderr)
     if hard and 'hard_SRef' not in k: raise SystemExit('hard_eRef: give hard_SRef to screen this input')
     a, Sref, Xh = (float(k.get('hard_a', 0.5)), float(k['hard_SRef']), efull*tauR/float(k['hard_gammaHVals'])) if hard else (0.0, 0.0, 0.0)
     beta, Xf = (float(k.get('fabric_betaF', 4.0)), efull*tauC/float(k['fabric_gammaFVals'])) if fab else (0.0, 0.0)
