@@ -18,7 +18,7 @@ PowerLaw::PowerLaw(Domain& D,std::string bcRType,std::string bcTType,std::string
   _gTxy(NULL),_gVxy(NULL),_dgVxy(NULL),_gTxz(NULL),_gVxz(NULL),_dgVxz(NULL),_dgVdev(NULL),_dgVdev_disl(NULL),
   _linSolverSS("MUMPSCHOLESKY"),_linSolverTrans("MUMPSCHOLESKY"),_bcRType(bcRType),_bcTType(bcTType),_bcLType(bcLType),_bcBType(bcBType),
   _rhs(NULL),_bcR(NULL),_bcT(NULL),_bcL(NULL),_bcB(NULL),_bcRShift(NULL),_bcTShift(NULL),
-  _ksp(NULL),_pc(NULL),_kspTol(1e-10),_sbp(NULL),_B(NULL),_C(NULL),
+  _ksp(NULL),_pc(NULL),_kspTol(1e-10),_sbp(NULL),_B(NULL),_C(NULL),_relaxRemainder(-1),_RgY(NULL),_QY(NULL),_RgZ(NULL),_QZ(NULL),_invHJ(NULL),
   _sbp_eta(NULL),_ksp_eta(NULL),_pc_eta(NULL),
   _integrateTime(0),_writeTime(0),_linSolveTime(0),_factorTime(0),_startTime(MPI_Wtime()),_miscTime(0),_linSolveCount(0)
 {
@@ -121,6 +121,8 @@ PowerLaw::~PowerLaw()
   KSPDestroy(&_ksp_eta);
   MatDestroy(&_B);
   MatDestroy(&_C);
+  MatDestroy(&_RgY); MatDestroy(&_QY); MatDestroy(&_RgZ); MatDestroy(&_QZ);
+  VecDestroy(&_invHJ);
   delete _sbp; _sbp = NULL;
   delete _sbp_eta; _sbp_eta = NULL;
 
@@ -197,6 +199,7 @@ PetscErrorCode PowerLaw::loadSettings(const char *file)
 
     // cap on viscosity
     else if (var.compare("maxEffVisc")==0) { _effViscCap = atof( rhs.c_str() ); }
+    else if (var.compare("relaxRemainder")==0) { _relaxRemainder = atoi( rhs.c_str() ); }
 
   }
   _xyAnisotropic = (fabricType != "off" && fabricAnisotropic == 1);
@@ -646,6 +649,26 @@ PetscErrorCode PowerLaw::initializeMomBalMats()
     ierr = MatMatMatMult(yqxHy,mu,ENz,MAT_INITIAL_MATRIX,PETSC_DEFAULT,&C_SATR); CHKERRQ(ierr);
     ierr = MatAXPY(_C,-1.,C_SATR,DIFFERENT_NONZERO_PATTERN); CHKERRQ(ierr);
     MatDestroy(&C_SATR);
+  }
+
+  // the remainder of the narrow stencils acts on the elastic strain (see powerLaw.hpp)
+  if (_relaxRemainder == 1 && !_isMMS && _Ny > 1) {
+    const bool var = (_D->_gridSpacingType.compare("variableGridSpacing")==0);
+    MatDestroy(&_RgY); MatDestroy(&_QY); MatDestroy(&_RgZ); MatDestroy(&_QZ);
+    Vec coef;
+    ierr = VecDuplicate(_mu,&coef); CHKERRQ(ierr);
+    ierr = MatGetDiagonal(muqy,coef); CHKERRQ(ierr);
+    ierr = sbp_remainderStrain(_order,PETSC_TRUE,_Ny,_Nz,(var ? 1.0 : _Ly)/(_Ny-1.0),muqy,coef,zrxHz,var ? yq : (Mat) NULL,_RgY,_QY); CHKERRQ(ierr);
+    ierr = MatAXPY(_B,-1.0,_RgY,DIFFERENT_NONZERO_PATTERN); CHKERRQ(ierr);
+    if (_Nz > 1) {
+      ierr = MatGetDiagonal(murz,coef); CHKERRQ(ierr);
+      ierr = sbp_remainderStrain(_order,PETSC_FALSE,_Ny,_Nz,(var ? 1.0 : _Lz)/(_Nz-1.0),murz,coef,yqxHy,var ? zr : (Mat) NULL,_RgZ,_QZ); CHKERRQ(ierr);
+      ierr = MatAXPY(_C,-1.0,_RgZ,DIFFERENT_NONZERO_PATTERN); CHKERRQ(ierr);
+    }
+    if (_invHJ == NULL) { ierr = VecDuplicate(_mu,&_invHJ); CHKERRQ(ierr); }
+    ierr = MatGetDiagonal(yqxzrxH,_invHJ); CHKERRQ(ierr);
+    ierr = VecReciprocal(_invHJ); CHKERRQ(ierr);
+    ierr = VecDestroy(&coef); CHKERRQ(ierr);
   }
 
   MatDestroy(&yqxHy);
@@ -1483,6 +1506,18 @@ PetscErrorCode PowerLaw::setInteriorFaults(const std::vector<InteriorFaultLift*>
 {
   _lifts.clear();
   for (size_t i = 0; i < lifts.size(); i++) { if (lifts[i] != NULL) { _lifts.push_back(lifts[i]); } }
+  if (_relaxRemainder == 1 && _lifts.empty() && !_isMMS) {
+    PetscPrintf(PETSC_COMM_WORLD,"Error: relaxRemainder = 1 needs interior faults: with a boundary fault the slip rate comes to alternate from\n"
+      "       node to node after thousands of years of creep and the run breaks down.\n");
+    assert(0);
+  }
+  if (_relaxRemainder == -1 && !_lifts.empty()) { // the default with interior faults: B and C again, with the remainder's part
+    _relaxRemainder = 1;
+    PetscErrorCode ierr = 0;
+    ierr = MatDestroy(&_B); CHKERRQ(ierr);
+    ierr = MatDestroy(&_C); CHKERRQ(ierr);
+    ierr = initializeMomBalMats(); CHKERRQ(ierr);
+  }
   return 0;
 }
 
@@ -1506,6 +1541,7 @@ PetscErrorCode PowerLaw::computeStresses()
     VecAXPY(_sxz,-1.0,_gVxz);
     VecPointwiseMult(_sxz,_sxz,_mu);
   }
+  if (_RgY != NULL) { ierr = addRemainderStress(); CHKERRQ(ierr); }
 
   computeSDev();
 
@@ -1518,6 +1554,41 @@ PetscErrorCode PowerLaw::computeStresses()
     ierr = PetscPrintf(PETSC_COMM_WORLD,"Ending %s in %s\n",funcName.c_str(),FILENAME);
     CHKERRQ(ierr);
   #endif
+  return ierr;
+}
+
+// The stress conjugate to the viscous strain in the remainder's energy: (Rg'u - Q gV)/(H J), added to sxy and sxz.
+// In y, u enters without the jumps of the interior faults, as in computeTotalStrains: on the rows up to a fault
+// u - U, past it u - U + Ut.
+PetscErrorCode PowerLaw::addRemainderStress()
+{
+  PetscErrorCode ierr = 0;
+  Vec a,b;
+  ierr = VecDuplicate(_sxy,&a); CHKERRQ(ierr);
+  ierr = VecDuplicate(_sxy,&b); CHKERRQ(ierr);
+
+  ierr = MatMultTranspose(_RgY,_u,a); CHKERRQ(ierr);
+  for (size_t i = 0; i < _lifts.size(); i++) {
+    ierr = MatMultTranspose(_RgY,_lifts[i]->_U,b); CHKERRQ(ierr);
+    ierr = VecAXPY(a,-1.0,b); CHKERRQ(ierr);
+    ierr = MatMultTranspose(_RgY,_lifts[i]->_Ut,b); CHKERRQ(ierr);
+    ierr = VecPointwiseMult(b,b,_lifts[i]->_step); CHKERRQ(ierr);
+    ierr = VecAXPY(a,1.0,b); CHKERRQ(ierr);
+  }
+  ierr = MatMult(_QY,_gVxy,b); CHKERRQ(ierr);
+  ierr = VecAXPY(a,-1.0,b); CHKERRQ(ierr);
+  ierr = VecPointwiseMult(a,a,_invHJ); CHKERRQ(ierr);
+  ierr = VecAXPY(_sxy,1.0,a); CHKERRQ(ierr);
+
+  if (_RgZ != NULL) {
+    ierr = MatMultTranspose(_RgZ,_u,a); CHKERRQ(ierr);
+    ierr = MatMult(_QZ,_gVxz,b); CHKERRQ(ierr);
+    ierr = VecAXPY(a,-1.0,b); CHKERRQ(ierr);
+    ierr = VecPointwiseMult(a,a,_invHJ); CHKERRQ(ierr);
+    ierr = VecAXPY(_sxz,1.0,a); CHKERRQ(ierr);
+  }
+  ierr = VecDestroy(&a); CHKERRQ(ierr);
+  ierr = VecDestroy(&b); CHKERRQ(ierr);
   return ierr;
 }
 
@@ -2008,6 +2079,7 @@ PetscErrorCode PowerLaw::writeDomain(const string outputDir)
   ierr = PetscViewerASCIIPrintf(viewer,"wDiffCreep = %s\n",_wDiffCreep.c_str());CHKERRQ(ierr);
 
   ierr = PetscViewerASCIIPrintf(viewer,"effViscCap = %.15e\n",_effViscCap);CHKERRQ(ierr);
+  ierr = PetscViewerASCIIPrintf(viewer,"relaxRemainder = %i # 1: creep also relaxes the remainder of the narrow stencils\n",_relaxRemainder == 1 ? 1 : 0);CHKERRQ(ierr);
 
 
   PetscMPIInt size;

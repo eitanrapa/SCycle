@@ -88,4 +88,17 @@ PetscErrorCode sbp_midpointCoef(const Vec& coef,const Mat& diagTemplate,const Pe
 PetscErrorCode sbp_Spmat4(const PetscInt N,const PetscScalar scale,
                          Spmat& D3, Spmat& D4, Spmat& C3, Spmat& C4);
 
+// The remainder R = sum_k s_k Dk' C_k coef D_k of the narrow-stencil d/dq(coef d/dq), seen as the energy
+// u'R u/2 of differences of the displacement (order 4: third and fourth, order 2: second). With a
+// viscous strain e in the material (du/dx, x the physical coordinate, du/dq = strainScale e) the elastic
+// part of those differences is D_k u - G_k strainScale e, G_k e being the same differences taken from the
+// strain, so the energy of the elastic strain needs
+//   Rg = sum_k s_k Dk' C_k coef weight (G_k strainScale)   (its force on u is + Rg e)
+//   Q  = sum_k s_k (G_k strainScale)' C_k coef weight (G_k strainScale).
+// weight is the quadrature (and metric) of the other direction, h the grid spacing in q, coefVec the
+// diagonal of coef; strainScale NULL means 1. Used by PowerLaw::initializeMomBalMats.
+PetscErrorCode sbp_remainderStrain(const PetscInt order,const PetscBool alongY,const PetscInt Ny,const PetscInt Nz,
+                         const PetscScalar h,const Mat& coef,const Vec& coefVec,const Mat& weight,const Mat strainScale,
+                         Mat& Rg,Mat& Q);
+
 #endif

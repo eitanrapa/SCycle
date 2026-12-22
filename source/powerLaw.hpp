@@ -101,6 +101,21 @@ class PowerLaw
     Mat                   _B,_C; // composite matrices to make momentum balance simpler
     PetscErrorCode        initializeMomBalMats(); // computes B and C
 
+    // The narrow stencils of A are D'mu D plus a remainder R on third and fourth differences of u, a stiffness that
+    // a stress mu (D u - gV) does not see. Creep then never relaxes it: where the accumulated strain varies over a
+    // few cells it grows with the strain into a back-stress of tens to hundreds of MPa. With _relaxRemainder = 1
+    // R acts on the elastic strain, u's differences less those of gV: its force on u goes into B and C, and its
+    // conjugate stress into sxy and sxz, so creep dissipates all of the elastic energy.
+    // An interior fault's friction reads the traction that does work on its slip in this energy (fluxTraction), so
+    // the energy can only fall between loading and dissipation. A boundary fault reads mu (D_y u - gVxy) at y = 0,
+    // which is not that traction: with R relaxed its slip rate alternates from node to node after some 5000 yr of
+    // creep and the run breaks down. So the default (relaxRemainder = -1) is 1 with interior faults and 0 without,
+    // where 1 is refused.
+    int                   _relaxRemainder;
+    Mat                   _RgY,_QY,_RgZ,_QZ; // sbp_remainderStrain along y and z
+    Vec                   _invHJ;            // 1/(H times the Jacobian)
+    PetscErrorCode        addRemainderStress();
+
     // for steady-state computations
     SbpOps               *_sbp_eta;
     KSP                   _ksp_eta;

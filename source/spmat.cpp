@@ -667,3 +667,75 @@ PetscErrorCode ierr = 0;
 #endif
   return ierr;
 }
+
+
+// one difference of sbp_remainderStrain: Rg += s D'C coef weight G strainScale, Q += s (G strainScale)'C coef weight G strainScale
+static PetscErrorCode addRemainderPart(const Spmat& D,const Spmat& C,const Spmat& G,const PetscScalar s,const PetscBool alongY,
+  const Spmat& Iother,const Mat& coef,const Mat& weight,const Mat strainScale,Mat& Rg,Mat& Q)
+{
+  PetscErrorCode ierr = 0;
+  Mat Dm,Cm,Gm,M,DT,GT,part;
+  if (alongY) { kronConvert(D,Iother,Dm,6,0); kronConvert(C,Iother,Cm,1,0); kronConvert(G,Iother,Gm,6,0); }
+  else { kronConvert(Iother,D,Dm,6,0); kronConvert(Iother,C,Cm,1,0); kronConvert(Iother,G,Gm,6,0); }
+  if (strainScale != NULL) {
+    Mat GS;
+    ierr = MatMatMult(Gm,strainScale,MAT_INITIAL_MATRIX,PETSC_DEFAULT,&GS); CHKERRQ(ierr);
+    ierr = MatDestroy(&Gm); CHKERRQ(ierr);
+    Gm = GS;
+  }
+  ierr = MatMatMatMult(Cm,coef,weight,MAT_INITIAL_MATRIX,PETSC_DEFAULT,&M); CHKERRQ(ierr);
+  ierr = MatScale(M,s); CHKERRQ(ierr);
+  ierr = MatTranspose(Dm,MAT_INITIAL_MATRIX,&DT); CHKERRQ(ierr);
+  ierr = MatTranspose(Gm,MAT_INITIAL_MATRIX,&GT); CHKERRQ(ierr);
+  ierr = MatMatMatMult(DT,M,Gm,MAT_INITIAL_MATRIX,PETSC_DEFAULT,&part); CHKERRQ(ierr);
+  if (Rg == NULL) { Rg = part; }
+  else { ierr = MatAXPY(Rg,1.0,part,DIFFERENT_NONZERO_PATTERN); CHKERRQ(ierr); ierr = MatDestroy(&part); CHKERRQ(ierr); }
+  ierr = MatMatMatMult(GT,M,Gm,MAT_INITIAL_MATRIX,PETSC_DEFAULT,&part); CHKERRQ(ierr);
+  if (Q == NULL) { Q = part; }
+  else { ierr = MatAXPY(Q,1.0,part,DIFFERENT_NONZERO_PATTERN); CHKERRQ(ierr); ierr = MatDestroy(&part); CHKERRQ(ierr); }
+  ierr = MatDestroy(&Dm); CHKERRQ(ierr); ierr = MatDestroy(&Cm); CHKERRQ(ierr); ierr = MatDestroy(&Gm); CHKERRQ(ierr);
+  ierr = MatDestroy(&M); CHKERRQ(ierr); ierr = MatDestroy(&DT); CHKERRQ(ierr); ierr = MatDestroy(&GT); CHKERRQ(ierr);
+  return ierr;
+}
+
+
+PetscErrorCode sbp_remainderStrain(const PetscInt order,const PetscBool alongY,const PetscInt Ny,const PetscInt Nz,
+  const PetscScalar h,const Mat& coef,const Vec& coefVec,const Mat& weight,const Mat strainScale,Mat& Rg,Mat& Q)
+{
+  PetscErrorCode ierr = 0;
+  const PetscInt N = alongY ? Ny : Nz, M = alongY ? Nz : Ny;
+  assert(order == 2 || order == 4);
+  Spmat Iother(M,M); Iother.eye();
+  Rg = NULL; Q = NULL;
+
+  if (order == 2) { // R = h^3/4 D2' C2 coef D2, D2 u = u_qq = (du/dq)_q at the interior nodes
+    Spmat D2(N,N),C2(N,N),G(N,N);
+    ierr = sbp_Spmat2(N,1.0/h,D2,C2); CHKERRQ(ierr);
+    for (PetscInt i = 1; i < N-1; i++) { G(i,i-1,-0.5/h); G(i,i+1,0.5/h); }
+    ierr = addRemainderPart(D2,C2,G,0.25*pow(h,3),alongY,Iother,coef,weight,strainScale,Rg,Q); CHKERRQ(ierr);
+    return ierr;
+  }
+
+  // order 4: R = D3' C3 coef(midpoints) D3/(18 h) + D4' C4 coef D4/(144 h), D3 and D4 undivided
+  Spmat D3(N,N),D4(N,N),C3(N,N),C4(N,N),G3(N,N),G4(N,N);
+  ierr = sbp_Spmat4(N,1.0/h,D3,D4,C3,C4); CHKERRQ(ierr);
+  // D3 u = h^3 u_qqq at i + 1/2 = h (h^2 (du/dq)_qq) there. The closure rows (2 and N-3) act at 1.859 cells from
+  // the end, between two such midpoints: a mean of the two that keeps cubic strains exact
+  const PetscScalar c3[4] = {0.5*h,-0.5*h,-0.5*h,0.5*h};
+  for (PetscInt i = 3; i < N-4; i++) { for (PetscInt k = 0; k < 4; k++) { G3(i,i-1+k,c3[k]); } }
+  PetscScalar at = 0; // the depth of the closure row, from its fourth moment
+  for (PetscInt k = 0; k < 6; k++) { at += D3(2,k)*pow((PetscScalar) k,4)/24.0; }
+  const PetscScalar w = 2.5 - at; // weight of the midpoint at 1.5 cells; 1 - w at 2.5
+  PetscScalar g[5] = {0,0,0,0,0};
+  for (PetscInt k = 0; k < 4; k++) { g[k] += w*c3[k]; g[k+1] += (1.0-w)*c3[k]; }
+  for (PetscInt k = 0; k < 5; k++) { G3(2,k,g[k]); G3(N-3,N-1-k,g[k]); }
+  Mat coefMid;
+  ierr = sbp_midpointCoef(coefVec,coef,Ny,Nz,alongY,coefMid); CHKERRQ(ierr);
+  ierr = addRemainderPart(D3,C3,G3,1.0/(18.0*h),alongY,Iother,coefMid,weight,strainScale,Rg,Q); CHKERRQ(ierr);
+  ierr = MatDestroy(&coefMid); CHKERRQ(ierr);
+  // D4 u = h^4 u_qqqq at i = h (h^3 (du/dq)_qqq)
+  const PetscScalar c4[5] = {-0.5*h,h,0.0,-h,0.5*h};
+  for (PetscInt i = 2; i < N-2; i++) { for (PetscInt k = 0; k < 5; k++) { if (k != 2) { G4(i,i-2+k,c4[k]); } } }
+  ierr = addRemainderPart(D4,C4,G4,1.0/(144.0*h),alongY,Iother,coef,weight,strainScale,Rg,Q); CHKERRQ(ierr);
+  return ierr;
+}
