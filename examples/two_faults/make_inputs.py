@@ -35,6 +35,17 @@ that the plate motion beneath the roots stays localized instead of spreading thr
 from -vL/2 to +vL/2 across a transition W km wide centred between the faults (--base-center), so
 the base carries load beneath the far field (the faults must then be locked at depth).
 
+--fading-base lets the faults end where the rock becomes weaker than friction instead of cutting them off at --lock-depth.
+A fault that slips hundreds of metres right down to a locked node leaves a slip step one cell wide there, which the
+operators cannot represent: slip overshoots and finer grids make it worse. With this option a and b
+keep their 19.33-km values below that depth; the weak bands are fully weak from 16 km (tapering over the 3 km above), so
+that creep takes over from slip gradually between about 17 and 22 km; the lock moves to 28 km, where nothing slips; and
+the rock carries the initial stress (the file ic/GVxy, an initial viscous strain -s/mu that is uniform across the domain
+and so in balance) instead of a separate prestress on the faults: friction at vL, or the unweakened rock's strength at
+3e-17 1/s where that is less, below about 20 km (what is left after some 1e5 yr; a more stressed deep crust would
+relax during the run and load the faults). The flow law then sees the stress the faults see; with a separate prestress
+friction alone sees it, and drives a deep fault for ever.
+
 Both faults start at steady sliding at vL. A smooth patch of fault (or f2, --trigger) near 8 km
 depth starts at 1e-6 m/s, so the first event nucleates within hours, the same way in every run;
 without it the first event grows out of round-off and its timing is arbitrary.
@@ -137,6 +148,7 @@ def main():
     p.add_argument('--maxTime', type=float, default=3.0e10, help='final time (s); 3e10 s is about 950 years')
     p.add_argument('--stride1D', type=int, default=10, help='steps between 1D outputs (strideSeries is 1)')
     p.add_argument('--lock-depth', type=float, default=None, help='lock both faults below this depth (km)')
+    p.add_argument('--fading-base', action='store_true', help='power law: faults that end where creep takes over, not at a cut (see above)')
     p.add_argument('--series-depth', type=float, default=None, help='depth of the root-strength probes in faultSeries.txt (km)')
     p.add_argument('--series-width', type=float, default=2.0, help='half-width of the probe average around each fault (km)')
     p.add_argument('--set', action='append', default=[], metavar='KEY=VALUE', help='append the input line "KEY = VALUE" (repeatable)')
@@ -169,6 +181,13 @@ def main():
     p.add_argument('--name', default=None, help='run name (default from the options)')
     p.add_argument('--out', default='data/two_faults', help='directory for inputs, initial conditions and output')
     args = p.parse_args()
+    if args.fading_base:
+        if args.rheology != 'powerlaw' or args.lock_depth is not None or args.weak_band is None:
+            raise SystemExit('--fading-base needs --rheology powerlaw and --weak-band, and replaces --lock-depth')
+        args.lock_depth = 28.0
+        if args.weak_top is None: args.weak_top, args.weak_taper_top = 16.0, 3.0
+        else: args.weak_taper_top = args.weak_taper
+    else: args.weak_taper_top = args.weak_taper
 
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     name = args.name or ('single' if args.single else '%s_d%g' % (args.f2, args.d)) + ('_pl' if args.rheology == 'powerlaw' else '')
@@ -195,6 +214,9 @@ def main():
         return psi, a*sN*np.arcsinh(vL/(2*v0)*np.exp(psi/a)) + eta*vL
     a = np.interp(z, aD, aV)
     b1 = np.interp(z, bD, bV)
+    if args.fading_base:                        # constant below the deepest laboratory value, so that a slow deep fault stays strong
+        a, b1 = np.where(z > aD[2], aV[2], a), np.where(z > bD[3], bV[3], b1)
+        aD, aV, bD, bV = aD[:3] + [60], aV[:3] + [aV[2]], bD[:4] + [60], bV[:4] + [bV[3]]
     b2 = np.interp(z, aD, np.array(aV) - 0.004) if args.f2 == 'vs' else b1
     psi1, tau1 = steady(a, b1, 50.0)
     psi2, tau2 = steady(a, b2, args.sN2)
@@ -208,6 +230,12 @@ def main():
     if args.rheology == 'powerlaw':
         write_vec(os.path.join(d, 'ic', 'z'), np.tile(z, y.size))
     write_vec(os.path.join(d, 'ic', 'psi'), psi1)
+    if args.fading_base:                        # the rock carries the initial stress s(z)
+        if args.sN2 != 50.0: raise SystemExit('--fading-base starts both faults and the rock at one stress: it needs --sN2 50')
+        T0 = np.interp(z, [0, 50, 500], [283.15, 1488.15, 1623.15])
+        s0 = (tau1**-4. + (3e-17/(1585*np.exp(-41570/T0)))**(-4/3.))**-0.25
+        write_vec(os.path.join(d, 'ic', 'GVxy'), np.tile(-s0/30.0, y.size))  # sxy = mu (0 - gVxy): MPa / GPa = 1e-3 strain
+        tau1, tau2 = 0*tau1, 0*tau2
     write_vec(os.path.join(d, 'ic', 'prestress'), tau1)
     base = [l for l in open(os.path.join(root, 'examples/ex2.in')).read().splitlines() if not l.startswith((
         'outputDir', 'inputDir', 'guessSteadyStateICs', 'computeSSMomBal', 'maxTime', 'stride1D', 'stride2D',
@@ -256,6 +284,10 @@ def main():
                       'f2_stateLaw = constantState # and its state does not evolve']
         if args.sN2 != 50.0:
             lines += ['f2_sNVals = [%g %g] # (MPa)' % (args.sN2, args.sN2), 'f2_sNDepths = [0 60]']
+    if args.fading_base:                        # the later aVals, ... replace those of ex2.in
+        lines = [l for l in lines if not l.startswith(('aVals', 'aDepths', 'bVals', 'bDepths'))] + [
+            '# friction constant below 19.33 km (--fading-base)', 'aVals = [%s]' % ' '.join('%.4f' % v for v in aV), 'aDepths = [%s]' % ' '.join('%g' % v for v in aD),
+            'bVals = [%s]' % ' '.join('%.4f' % v for v in bV), 'bDepths = [%s]' % ' '.join('%g' % v for v in bD)]
     if args.lock_depth is not None:
         lines += ['lockedVals = [0 0 1 1] # the faults end at %g km: the plate motion beneath flows viscously' % args.lock_depth,
                   'lockedDepths = [0 %g %g 500]' % (args.lock_depth, args.lock_depth)]
@@ -279,7 +311,8 @@ def main():
         F2 = args.weak_factor if args.weak_factor_f2 is None else args.weak_factor_f2
         facs = [args.weak_factor] if args.single else [args.weak_factor, F2]
         if min(facs) < 1: raise SystemExit('--weak-factor and --weak-factor-f2 must be at least 1')
-        mz = ramp((z - (top - T))/T)*ramp((args.weak_bottom + T - z)/T)
+        Tt = args.weak_taper_top
+        mz = ramp((z - (top - Tt))/Tt)*ramp((args.weak_bottom + T - z)/T)
         # each fault's band F^m (m from 0 to 1 across the tapers), the larger where two meet; with equal factors
         # this is F^m of the largest m, bit for bit (F^m and m*mz increase with m)
         fm = np.max([F**(ramp((0.5*args.weak_band + T - np.abs(y - yk))/T)[:, None]*mz[None, :])
@@ -322,9 +355,9 @@ def main():
             lines.append('# band: wet law ic/disl2_A, dry ic/disl_A %g times slower at equal stress' % args.band_wet_dry)
         else:
             write_vec(os.path.join(d, 'ic', 'disl_A'), Aband.ravel())
-        lines.append('# weak band: ic/disl_A is %s the prefactor within %g km of each fault from %g to %g km (tapers %g km)'
+        lines.append('# weak band: ic/disl_A is %s the prefactor within %g km of each fault from %g to %g km (tapers %g km%s)'
                      % ('%g x' % args.weak_factor if len(set(facs)) == 1 else '%g x (fault) and %g x (f2)' % tuple(facs),
-                        0.5*args.weak_band, top, args.weak_bottom, T))
+                        0.5*args.weak_band, top, args.weak_bottom, T, '' if Tt == T else ', %g km at the top' % Tt))
         if args.mantle_zone is not None:
             lines.append('# mantle zone: the same factor within %g km of y = %g km from %g to %g km (sides and bottom taper %g km)'
                          % (0.5*args.mantle_zone, yc, args.weak_bottom, args.mantle_bottom, Tm))
