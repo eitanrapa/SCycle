@@ -1079,6 +1079,10 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::loadCheckpoint()
 
   PetscViewerDestroy(&viewer);
 
+  // a checkpoint written before this process writes any output records the last output of the earlier ones
+  _chkptTimeStep1D = _D->_prevChkptTimeStep1D;
+  _chkptTimeStep2D = _D->_prevChkptTimeStep2D;
+
   _initTime = _currTime;
   _initDeltaT = _deltaT;
   _maxStepCount = _maxStepCount + _stepCount;
