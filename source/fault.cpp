@@ -1645,7 +1645,7 @@ PetscErrorCode ComputeVel_qd::getResid(const PetscInt Jj,const PetscScalar vel,P
 
   *out = strength - stress;
   PetscScalar A = _a[Jj]*_sN[Jj];
-  PetscScalar B = exp(_psi[Jj]/_a[Jj]) / (2.*_v0);
+  PetscScalar B = expPsiA(_psi[Jj],_a[Jj]) / (2.*_v0);
 
   // derivative with respect to slipVel: d/dV [A asinh(B V)] + eta
   // (hypot avoids overflow of B*B when psi/a is large)
@@ -2446,7 +2446,7 @@ PetscErrorCode ComputeVel_fd::getResid(const PetscInt Jj,const PetscScalar vel,P
 
   *out = constraints - stress;
   PetscScalar A = _a[Jj] * _sNEff[Jj];
-  PetscScalar B = exp(_psi[Jj] / _a[Jj]) / (2. * _v0);
+  PetscScalar B = expPsiA(_psi[Jj],_a[Jj]) / (2. * _v0);
 
   *J = 1 + _fricPen[Jj] * A * B / sqrt(1. + B * B * vel * vel);
 
@@ -3027,10 +3027,16 @@ PetscErrorCode flashHeating_psi_Vec(Vec &dpsi,const Vec& psi, const Vec& slipVel
 }
 
 
+// exp(psi/a), bounded: a trial stage of the time integrator may ask for the friction of a state far outside
+// any physical range (psi/a > 709 overflows). Bounded, it gives a finite, very strong fault, so the stage has a large
+// error and the step is repeated with a smaller one, instead of an infinite strength that stops the run.
+PetscScalar expPsiA(const PetscScalar& psi, const PetscScalar& a) { return exp(PetscMin(psi/a,600.0)); }
+
+
 // frictional strength, regularized form, for state variable psi
 PetscScalar strength_psi(const PetscScalar& sN, const PetscScalar& psi, const PetscScalar& slipVel, const PetscScalar& a, const PetscScalar& v0)
 {
-  PetscScalar strength = (PetscScalar) a*sN*asinh( (double) (0.5*slipVel/v0)*exp(psi/a) );
+  PetscScalar strength = (PetscScalar) a*sN*asinh( (double) (0.5*slipVel/v0)*expPsiA(psi,a) );
   return strength;
 }
 

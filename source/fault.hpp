@@ -397,6 +397,7 @@ PetscErrorCode flashHeating_psi_Vec(Vec &dpsi,const Vec& psi, const Vec& slipVel
 // frictional strength, regularized form, for state variable psi
 PetscErrorCode strength_psi_Vec(Vec& strength, const Vec& psi, const Vec& slipVel, const Vec& a,  const Vec& sN, const PetscScalar& v0);
 
+PetscScalar expPsiA(const PetscScalar& psi, const PetscScalar& a); // exp(psi/a), bounded
 PetscScalar strength_psi(const PetscScalar& sN, const PetscScalar& psi, const PetscScalar& slipVel, const PetscScalar& a, const PetscScalar& v0);
 
 
