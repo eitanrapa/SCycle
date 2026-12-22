@@ -15,7 +15,9 @@ Memories are scaled as the second batch's hardening, e_full tau/gamma = 2.5 with
              slower (R = 10, 30)
   SEG(b)     phase segregation (S10) slowing pressure solution 1 + b Xi; the band's pressure solution
              (--band-dp 0.5: half the band's weakening at 2 MPa) strains at half e_full, so gamma_s is
-             3.15e-3 for the same 2.5
+             3.15e-3 for the same 2.5. (The bands creep at about 25 MPa at 21 km, 9 at 23 and 4 at 25 km, so
+             pressure solution carried only 1%, 5% and 24% of the creep there in m03: m03, m04, m06, m07 and
+             the S10 part of m09 do not test S10. make_inputs.py now calibrates --band-dp at each depth.)
 Feedbacks:
   FAB(beta)        fabric (W11, W13), tau_c 30 yr, gamma_f 9.45e-4 (Xf 0.5), as the second batch
   FAB(beta, True)  the same, directional (W12): fault-parallel shear only
@@ -59,7 +61,7 @@ WATER = ['water_type=transient', 'water_chiSupVals=[1 1]', 'water_chiSupDepths=[
 SEG = lambda b: ['seg_type=transient', 'seg_betaS=%g' % b, 'seg_gammaSVals=[3.15e-3 3.15e-3]', 'seg_gammaSDepths=[0 500]',
                  'seg_tauM0=3.15e10']
 WD = lambda R: ['--band-wet-dry', str(R)]
-DP = ['--band-dp', '0.5']
+DP = ['--band-dp', '0.5', '--dp-sref', '2']   # as run; without --dp-sref the band is calibrated at its own stress at each depth
 cases = [
     ('m01_aniso8', [], FAB(8, True)),
     ('m02_wet10', WD(10), WATER),

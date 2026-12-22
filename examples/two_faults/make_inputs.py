@@ -151,9 +151,11 @@ def main():
                    help='with --weak-band: the band law is the wet end-member (disl2_, ic/disl2_A) of a wet-dry mix whose\n'
                    'dry end-member (disl_, ic/disl_A) creeps R times slower at equal stress; for the water state')
     p.add_argument('--band-dp', type=float, default=None, metavar='W',
-                   help='with --weak-band: pressure solution (ic/dp_c) carries the share W of the band\'s weakening at the\n'
-                   'stress --dp-sref and the initial geotherm, dislocation creep the rest; for phase segregation')
-    p.add_argument('--dp-sref', type=float, default=2.0, help='reference stress of --band-dp (MPa; the bands creep near 2 MPa)')
+                   help='with --weak-band: pressure solution (ic/dp_c) carries the share W of the band\'s weakening at every\n'
+                   'depth, at the stress at which the band creeps there when the two faults share vL (about 25 MPa at\n'
+                   '21 km, 4 at 25 km) and the initial geotherm, dislocation creep the rest; for phase segregation')
+    p.add_argument('--dp-sref', type=float, default=None, help='calibrate --band-dp at this one stress (MPa) instead. The stage 5\n'
+                   'matrix used 2: pressure solution then carried 1%% of the creep at 21 km, 5%% at 23 and 24%% at 25 km')
     p.add_argument('--dp-grain', type=float, default=100.0, help='grain size of --band-dp, in the units its constants imply')
     p.add_argument('--mantle-zone', type=float, default=None, metavar='W',
                    help='with --weak-band: a mantle shear zone W km wide below the bands, centred between the faults\n'
@@ -296,7 +298,9 @@ def main():
             QR0 = float([l for l in lines if l.startswith('disl_QRVals')][0].split('[')[1].split()[0])
             vals = lambda key: [float(v) for v in [l for l in lines if l.split(' ')[0] == key][0].split('[')[1].split(']')[0].split()]
             Tz = np.interp(z, vals('TDepths'), vals('TVals'))  # the initial geotherm
-            s0, Vs, R, dg, mg = args.dp_sref, 2.27e-5, 8.3144e-3, args.dp_grain, 3.0
+            Vs, R, dg, mg = 2.27e-5, 8.3144e-3, args.dp_grain, 3.0
+            # the stress at which each band takes half of vL: vL/(2 W) = A exp(-Q/RT) s0^n on its axis
+            s0 = args.dp_sref if args.dp_sref is not None else np.minimum((vL/(2e3*args.weak_band)/(Aband.max(axis=0)*np.exp(-QR0/Tz)))**(1/n0), 1e3)
             excess = 1e3*(Aband - A0)*s0**(n0 - 1)*np.exp(-QR0/Tz)[None, :]  # the band's extra inverse viscosity at s0
             k = 3*np.sqrt(3)*1e3*Vs/(R*Tz)
             per_c = 1e3*2*np.sqrt(3)*Vs*dg**-mg*(np.expm1(k*s0)/s0)  # pressure solution's inverse viscosity per unit c (B = D = 1)
@@ -307,7 +311,8 @@ def main():
                       'dp_cVals = [0 0] # replaced by ic/dp_c', 'dp_cDepths = [0 500]', 'dp_VsVals = [%g %g] # (m^3/mol) quartz' % (Vs, Vs),
                       'dp_VsDepths = [0 500]', 'dp_mVals = [3 3]', 'dp_mDepths = [0 500]',
                       'grainSizeEv_grainSizeVals = [%g %g]' % (dg, dg), 'grainSizeEv_grainSizeDepths = [0 500]',
-                      '# band: pressure solution carries %g of the band\'s weakening at %g MPa and the initial geotherm' % (W, s0)]
+                      '# band: pressure solution carries %g of the band\'s weakening at %s and the initial geotherm'
+                      % (W, '%g MPa' % args.dp_sref if args.dp_sref is not None else 'the band\'s own stress at each depth')]
         if args.band_wet_dry is not None:  # wet end-member: the band law; dry: R times slower at equal stress
             write_vec(os.path.join(d, 'ic', 'disl2_A'), Aband.ravel())
             write_vec(os.path.join(d, 'ic', 'disl_A'), (Aband/args.band_wet_dry).ravel())
