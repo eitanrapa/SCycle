@@ -10,12 +10,15 @@ outputDir of StrikeSlip_LinearElastic_qd with interior faults; see examples/two_
   partition.csv  per 1D output: time (yr), each fault's slip at --zref (m), and each fault's
                  share of the slip at --zref over the trailing --window years
   surfvel.csv    surface position y (km), the mean interseismic surface velocity (weighted by time)
-                 and the latest interseismic one (mm/yr), from outputs where every fault slips slower
-                 than --vinter
+                 and the latest interseismic one (mm/yr), from outputs after --spin years where every
+                 fault slips slower than --vinter
   switches.csv   one row per change of the dominant fault: time (yr), the faults it passes from and to,
                  the length of the phase that ended (yr) and each fault's slip at --zref during it (m).
-                 The dominant fault has the largest share; a switch needs the new one's share above
-                 0.5 + --margin, so fluctuations about equal sharing are not switches.
+                 The dominant fault has the largest share of the slip over --window years centred on the
+                 time (the trailing shares of partition.csv see a change up to half a window late, which
+                 mixes the two faults' slip in the phases); a switch needs the new one's share above
+                 0.5 + --margin, so fluctuations about equal sharing are not switches. Changes within
+                 half a window of the ends of the run are not seen.
 
 and prints a summary with the long-term slip rates and their sum against the plate rate vL.
 
@@ -37,8 +40,8 @@ def series(run):
         header = f.readline().lstrip('#').split()
         rows = {}
         for line in f:
-            if line.strip() and not line.startswith('#'):
-                v = line.split()
+            v = line.split()
+            if len(v) == len(header) and not line.startswith('#'):   # a run in progress can end in half a line
                 rows[int(v[0])] = [float(x) for x in v]
     data = np.array([rows[k] for k in sorted(rows)])
     names = [re.sub(r'\(.*\)$', '', h) for h in header]
@@ -66,7 +69,7 @@ def events(t, maxV, zMaxV, potency, vseis, merge):
 
 def switches(t, shares, slip, names, margin):
     """Changes of the dominant fault: rows (time, from, to, phase length, slip of each fault in the phase).
-    shares[n][j] is fault n's share at output j (nan before the window fills); the dominant fault is
+    shares[n][j] is fault n's share at output j (nan where the window does not fit); the dominant fault is
     the first whose share exceeds 0.5 + margin, and keeps dominance until another one does."""
     rows, dom, start = [], None, None
     for j in range(t.size):
@@ -90,6 +93,7 @@ def main():
     p.add_argument('--vseis', type=float, default=1e-3, help='slip rate above which a fault is in an earthquake (m/s)')
     p.add_argument('--merge', type=float, default=3600.0, help='merge seismic intervals closer than this (s)')
     p.add_argument('--vinter', type=float, default=1e-8, help='interseismic: every fault slower than this (m/s)')
+    p.add_argument('--spin', type=float, default=0.0, help='leave the first years out of the mean surface velocity (yr)')
     p.add_argument('--margin', type=float, default=0.1, help='share above 0.5 that a new dominant fault must reach')
     args = p.parse_args()
     run = args.run if args.run.endswith('/') else args.run + '/'
@@ -147,8 +151,12 @@ def main():
             shares = [(slip[n][j] - slip[n][j0[j]])/total[j] if total[j] > 0 and t1[j] - t1[j0[j]] > 0.5*W else np.nan for n in names]
             for n, x in zip(names, shares): share[n][j] = x
             f.write('%.9g,' % (t1[j]/YEAR) + ','.join('%.9g' % slip[n][j] for n in names) + ',' + ','.join('%.6g' % x for x in shares) + '\n')
-    # switches of the dominant fault
-    sw = switches(t1, share, slip, names, args.margin)
+    # switches of the dominant fault, from shares over a window centred on each output
+    centred = {n: np.full(t1.size, np.nan) for n in names}
+    j = np.flatnonzero((t1 - 0.5*W >= t1[0]) & (t1 + 0.5*W <= t1[-1]))
+    gain = {n: np.interp(t1[j] + 0.5*W, t1, slip[n]) - np.interp(t1[j] - 0.5*W, t1, slip[n]) for n in names}
+    for n in names: centred[n][j] = gain[n]/np.maximum(sum(gain.values()), 1e-300)
+    sw = switches(t1, centred, slip, names, args.margin)
     with open(run + 'switches.csv', 'w') as f:
         f.write('time_yr,from,to,phase_yr,' + ','.join('%s_slip_m' % n for n in names) + '\n')
         for (tj, a, b, dur, ds) in sw:
@@ -190,7 +198,7 @@ def main():
         Ny = V.shape[1]
         ys = yb.reshape(Ny, -1)[:, 0]
         vmax = np.max([np.array(d1[n + '/slipVel'])[:, :, 0].max(axis=1) for n in names], axis=0)
-        first = cat[0]['end'] if cat else t1[0]
+        first = max(cat[0]['end'] if cat else t1[0], args.spin*YEAR)
         sel = np.flatnonzero((vmax < args.vinter) & (t1 > first))
         if sel.size:
             # each output stands for the time halfway to its neighbours: outputs come every stride1D
