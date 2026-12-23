@@ -2,6 +2,9 @@
 #include <cstdio>
 #include <cstring>
 #include <signal.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
 
 using namespace std;
 
@@ -1235,6 +1238,24 @@ PetscReal maxRelativeDiff(const Vec& a, const Vec& b)
 }
 
 
+// Asks the system to put a file (or a folder's list of files) on the disk; full: also to empty the disk's own cache,
+// which macOS leaves to F_FULLFSYNC. Returns nonzero only when the disk reports that data was lost: file systems that
+// cannot do this are used as they are.
+static int syncToDisk(const std::string& path, const bool full)
+{
+  const int fd = open(path.c_str(), O_RDONLY);
+  if (fd < 0) { return 0; }
+  int bad = 0;
+#ifdef F_FULLFSYNC
+  if (!full || fcntl(fd, F_FULLFSYNC) == -1) { bad = fsync(fd); }
+#else
+  bad = fsync(fd);
+#endif
+  const bool lost = (bad != 0 && (errno == EIO || errno == ENOSPC));
+  close(fd);
+  return lost ? 1 : 0;
+}
+
 // make an open HDF5 file consistent on disk (PetscViewerFlush does nothing for HDF5 viewers)
 PetscErrorCode flushHDF5Viewer(PetscViewer viewer)
 {
@@ -1245,6 +1266,14 @@ PetscErrorCode flushHDF5Viewer(PetscViewer viewer)
   if (H5Fflush(fileId, H5F_SCOPE_GLOBAL) < 0) {
     SETERRQ(PETSC_COMM_WORLD, PETSC_ERR_FILE_WRITE, "H5Fflush failed");
   }
+  PetscMPIInt rank;
+  ierr = MPI_Comm_rank(PETSC_COMM_WORLD, &rank); CHKERRQ(ierr);
+  const ssize_t n = H5Fget_name(fileId, NULL, 0);
+  if (n > 0) {
+    std::vector<char> name(n + 1);
+    H5Fget_name(fileId, name.data(), n + 1);
+    if (rank == 0) { syncToDisk(name.data(),false); } // the disk's cache is emptied with the checkpoint, which follows
+  }
   return ierr;
 }
 
@@ -1253,7 +1282,8 @@ std::string checkpointTmpName(const std::string& outputDir)
   return outputDir + "checkpoint.h5.tmp";
 }
 
-// close the checkpoint written to the temporary file and move it over <outputDir>checkpoint.h5
+// close the checkpoint written to the temporary file and move it over <outputDir>checkpoint.h5, once it is on the disk:
+// a power cut just after a rename could otherwise leave the new name with nothing behind it and the old checkpoint gone
 PetscErrorCode commitCheckpoint(PetscViewer& viewer, const std::string& outputDir)
 {
   PetscErrorCode ierr = 0;
@@ -1263,11 +1293,14 @@ PetscErrorCode commitCheckpoint(PetscViewer& viewer, const std::string& outputDi
   int failed = 0;
   if (rank == 0) {
     const std::string tmp = checkpointTmpName(outputDir), final = outputDir + "checkpoint.h5";
-    failed = (rename(tmp.c_str(), final.c_str()) != 0);
+    failed = syncToDisk(tmp,true);
+    if (!failed) { failed = (rename(tmp.c_str(), final.c_str()) != 0); }
+    const size_t slash = final.rfind('/');
+    if (!failed) { syncToDisk(slash == std::string::npos ? "." : final.substr(0,slash+1),false); }
   }
   ierr = MPI_Bcast(&failed, 1, MPI_INT, 0, PETSC_COMM_WORLD); CHKERRQ(ierr);
   if (failed) {
-    SETERRQ(PETSC_COMM_WORLD, PETSC_ERR_FILE_WRITE, "could not rename checkpoint.h5.tmp to checkpoint.h5");
+    SETERRQ(PETSC_COMM_WORLD, PETSC_ERR_FILE_WRITE, "could not write checkpoint.h5.tmp to the disk and rename it to checkpoint.h5");
   }
   return ierr;
 }
