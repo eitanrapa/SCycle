@@ -1512,6 +1512,16 @@ PetscErrorCode PowerLaw::setInteriorFaults(const std::vector<InteriorFaultLift*>
 {
   _lifts.clear();
   for (size_t i = 0; i < lifts.size(); i++) { if (lifts[i] != NULL) { _lifts.push_back(lifts[i]); } }
+  if (_oldTraction && !_lifts.empty()) {
+    PetscPrintf(PETSC_COMM_WORLD,"Error: this checkpoint was written before friction on interior faults read the momentum balance's traction. The stress on\n"
+      "       the faults would jump by up to hundreds of MPa near their base. Go on with the program that wrote it (bin/main of its\n"
+      "       batch), or start the run again.\n");
+    assert(0);
+  }
+  if (_oldTraction) {
+    PetscPrintf(PETSC_COMM_WORLD,"Note: this checkpoint was written before friction read the momentum balance's traction; the stress on the fault changes a\n"
+      "      little at this restart where slip varies over a few cells.\n");
+  }
   if (_relaxRemainder == -1 && !_lifts.empty()) { // the default with interior faults: B and C again, with the remainder's part
     _relaxRemainder = 1;
     PetscErrorCode ierr = 0;
@@ -2289,6 +2299,10 @@ double startTime = MPI_Wtime();
   ierr = VecView(_T,viewer);                                            CHKERRQ(ierr);
 
   ierr = VecView(_u,viewer);                                            CHKERRQ(ierr);
+  { // the stress friction reads: 1, the traction of the momentum balance (since December 2026)
+    const PetscInt traction = 1;
+    ierr = PetscViewerHDF5WriteObjectAttribute(viewer,(PetscObject) _u,"traction",PETSC_INT,&traction); CHKERRQ(ierr);
+  }
   ierr = VecView(_sxy,viewer);                                          CHKERRQ(ierr);
   ierr = VecView(_sxz,viewer);                                          CHKERRQ(ierr);
   ierr = VecView(_sdev,viewer);                                         CHKERRQ(ierr);
@@ -2378,6 +2392,17 @@ double startTime = MPI_Wtime();
   ierr = VecLoad(_wetDist,viewer);                                      CHKERRQ(ierr);
 
   ierr = VecLoad(_u,viewer);                                            CHKERRQ(ierr);
+  { // a checkpoint without the mark is older, unless it has the step counts that came right after that change
+    PetscBool marked = PETSC_FALSE;
+    ierr = PetscViewerHDF5HasObjectAttribute(viewer,(PetscObject) _u,"traction",&marked); CHKERRQ(ierr);
+    if (!marked) {
+      ierr = PetscViewerHDF5PushGroup(viewer,"/odeSolver"); CHKERRQ(ierr);
+      ierr = PetscViewerHDF5HasDataset(viewer,"odeSolver_chkpt_data",&marked); CHKERRQ(ierr);
+      if (marked) { ierr = PetscViewerHDF5HasAttribute(viewer,"odeSolver_chkpt_data","numRejectedSteps",&marked); CHKERRQ(ierr); }
+      ierr = PetscViewerHDF5PopGroup(viewer); CHKERRQ(ierr);
+    }
+    _oldTraction = !marked;
+  }
   ierr = VecLoad(_sxy,viewer);                                          CHKERRQ(ierr);
   ierr = VecLoad(_sxz,viewer);                                          CHKERRQ(ierr);
   ierr = VecLoad(_sdev,viewer);                                         CHKERRQ(ierr);
