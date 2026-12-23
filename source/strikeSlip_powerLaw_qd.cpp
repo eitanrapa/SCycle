@@ -81,7 +81,8 @@ StrikeSlip_PowerLaw_qd::StrikeSlip_PowerLaw_qd(Domain&D)
   prepareCohesion(_timeIntInds,_scale,_faults,_timeIntegrator); // evolving cohesion: error control, integrator
   if (_thermalCoupling.compare("no")!=0 && _stateLaw.compare("flashHeating")==0) {
     Vec T; VecDuplicate(_D->_y,&T);
-    _he->getTemp(T);
+    if (_thermalCoupling == "coupled") { _he->getTemp(T); }
+    else { VecCopy(_he->_Tamb,T); } // an uncoupled fault keeps the ambient temperature, also after a restart
     for (size_t i = 0; i < _faults.size(); i++) { _faults[i]->setThermalFields(T,_he->_k,_he->_c); }
     VecDestroy(&T);
   }
@@ -741,7 +742,9 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::initiateIntegrand()
 
   if (_evolveTemperature == 1) {
      _he->initiateIntegrand(_initTime,_varEx,_varIm);
-     for (size_t i = 0; i < _faults.size(); i++) { ierr = _faults[i]->updateTemperature(_he->_T); CHKERRQ(ierr); }
+     if (_thermalCoupling == "coupled") { // after a restart too: uncoupled faults keep the ambient temperature
+       for (size_t i = 0; i < _faults.size(); i++) { ierr = _faults[i]->updateTemperature(_he->_T); CHKERRQ(ierr); }
+     }
   }
 
   if (_hydraulicCoupling!="no") {

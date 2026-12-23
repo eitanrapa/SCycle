@@ -80,7 +80,8 @@ StrikeSlip_PowerLaw_qd_fd::StrikeSlip_PowerLaw_qd_fd(Domain&D)
   _fault_fd = new Fault_fd(D,*_body2fault,_faultTypeScale); // fully dynamic fault
   if (_thermalCoupling!="no" && _stateLaw == "flashHeating") {
     Vec T; VecDuplicate(_D->_y,&T);
-    _he->getTemp(T);
+    if (_thermalCoupling == "coupled") { _he->getTemp(T); }
+    else { VecCopy(_he->_Tamb,T); } // an uncoupled fault keeps the ambient temperature, also after a restart
     _fault_qd->setThermalFields(T,_he->_k,_he->_c);
     _fault_fd->setThermalFields(T,_he->_k,_he->_c);
     VecDestroy(&T);
@@ -700,8 +701,10 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::initiateIntegrand_qd()
 
   if (_evolveTemperature == 1) {
     ierr = _he->initiateIntegrand(_initTime,_varQSEx,_varIm); CHKERRQ(ierr);
-    ierr = _fault_qd->updateTemperature(_he->_T); CHKERRQ(ierr);
-    ierr = _fault_fd->updateTemperature(_he->_T); CHKERRQ(ierr);
+    if (_thermalCoupling == "coupled") { // after a restart too: uncoupled faults keep the ambient temperature
+      ierr = _fault_qd->updateTemperature(_he->_T); CHKERRQ(ierr);
+      ierr = _fault_fd->updateTemperature(_he->_T); CHKERRQ(ierr);
+    }
   }
   if (_evolveGrainSize == 1) {
     ierr = _grainDist->initiateIntegrand(_initTime,_varQSEx,_varIm); CHKERRQ(ierr);

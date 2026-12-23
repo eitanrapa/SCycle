@@ -633,7 +633,9 @@ PetscErrorCode StrikeSlip_LinearElastic_qd::initiateIntegrand()
 
   if (_evolveTemperature == 1) {
      _he->initiateIntegrand(_initTime,_varEx,_varIm);
-     for (size_t i = 0; i < _faults.size(); i++) { ierr = _faults[i]->updateTemperature(_he->_T); CHKERRQ(ierr); }
+     if (_thermalCoupling == "coupled") { // after a restart too: uncoupled faults keep the ambient temperature
+       for (size_t i = 0; i < _faults.size(); i++) { ierr = _faults[i]->updateTemperature(_he->_T); CHKERRQ(ierr); }
+     }
   }
 
   for (size_t i = 0; i < _pressures.size(); i++) { ierr = _pressures[i]->initiateIntegrand(_initTime,_varEx,_varIm); CHKERRQ(ierr); }
