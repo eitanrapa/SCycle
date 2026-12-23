@@ -51,15 +51,31 @@ PressureEq::PressureEq(Domain &D, const string& name)
   // TODO: I think this logic can be improved
   if (_isMMS == 0) {
     if (_guessSteadyStateICs == 1) {
-      if (_permPressureDependent == "no") {
-        _maxBeIteration = 1;
-      }
       if (_permPressureDependent == "yes" && _permSlipDependent == "yes") {
         VecCopy(_k_p, _k_slip);
       }
-      for (int i = 0; i < _maxBeIteration; i++) {
+      // A permeability that depends on the pressure makes this a fixed-point problem: it is repeated until the pressure
+      // stops changing, with damping where the iteration would swing around the solution.
+      const bool nonlinear = (_permPressureDependent == "yes");
+      const int most = nonlinear ? 1000 : 1;
+      Vec pOld;
+      VecDuplicate(_p, &pOld);
+      PetscReal damping = 1.0, change = 0.0, changeOld = PETSC_MAX_REAL, size = 0.0;
+      bool converged = !nonlinear;
+      for (int i = 0; i < most && !(converged && i > 0); i++) {
+        VecCopy(_p, pOld);
         computeInitialSteadyStatePressure(D);
-        if (_permPressureDependent == "yes") {
+        if (nonlinear) {
+          VecAXPY(_p, -1.0, pOld);                           // the change this permeability asks for
+          VecNorm(_p, NORM_INFINITY, &change);
+          if (i > 0) {
+            if (change > changeOld) { damping = PetscMax(0.5*damping,0.01); }
+            VecScale(_p, damping);
+          }
+          changeOld = change;
+          VecAXPY(_p, 1.0, pOld);
+          VecNorm(_p, NORM_INFINITY, &size);
+          converged = (i > 0 && change < 1e-8*PetscMax(size,1.0));
           updatePermPressureDependent();
           Vec coeff;
           computeVariableCoefficient(coeff);
@@ -67,6 +83,10 @@ PressureEq::PressureEq(Domain &D, const string& name)
           updateBoundaryCoefficient(coeff);
           VecDestroy(&coeff);
         }
+      }
+      VecDestroy(&pOld);
+      if (!converged) {
+        PetscPrintf(PETSC_COMM_WORLD,"Warning: the steady initial pore pressure did not converge (last change %g of %g MPa).\n",change,size);
       }
       if (_permPressureDependent == "yes" && _permSlipDependent == "yes") {
         VecCopy(_k_slip, _k_p);
