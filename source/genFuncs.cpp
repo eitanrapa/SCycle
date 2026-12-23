@@ -675,7 +675,10 @@ PetscErrorCode setVec(Vec& vec, const Vec& coord, vector<double>& vals,vector<do
       z1 = depths[0+ind+1];
       v0 = vals[0+ind];
       v1 = vals[0+ind+1];
-      if (z1 == z0) { continue; } // repeated depth: a step in the profile, nothing to interpolate
+      if (z1 == z0) { // repeated depth: a step in the profile, nothing to interpolate
+        if (ind == vecLen - 2 && z >= z1) { vecA[Jj] = v1; } // at the last depth: its lower side holds below
+        continue;
+      }
       if (z >= z0 && z <= z1) {
         v = (v1 - v0)/(z1 - z0) * (z - z0) + v0;
         vecA[Jj] = v;
