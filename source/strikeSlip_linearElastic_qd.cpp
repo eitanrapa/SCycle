@@ -344,6 +344,10 @@ PetscErrorCode StrikeSlip_LinearElastic_qd::checkInput()
   assert(_bcRType == "freeSurface" || _bcRType == "remoteLoading");
   assert(_bcTType == "freeSurface" || _bcTType == "remoteLoading");
   assert(_bcLType == "symmFault"   || _bcLType == "rigidFault" || _bcLType == "remoteLoading");
+  if (_bcLType == "remoteLoading" && doesFileExist(_inputDir + "momBal_bcL")) {
+    PetscPrintf(PETSC_COMM_WORLD,"Error: a full domain moves its left side as -vL t/2 from zero; the file momBal_bcL in inputDir would be ignored: remove it.\n");
+    assert(0);
+  }
 
   // interior faults
   for (size_t i = 0; i < _interiorFaultNames.size(); i++) {

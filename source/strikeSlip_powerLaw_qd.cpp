@@ -434,6 +434,10 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::checkInput()
   assert(_bcRType == "freeSurface" || _bcRType == "remoteLoading");
   assert(_bcTType == "freeSurface" || _bcTType == "remoteLoading" || _bcTType == "atan_u");
   assert(_bcLType == "symmFault"   || _bcLType == "rigidFault" || _bcLType == "remoteLoading");
+  if (_bcLType == "remoteLoading" && doesFileExist(_inputDir + "momBal_bcL")) {
+    PetscPrintf(PETSC_COMM_WORLD,"Error: a full domain moves its left side as -vL t/2 from zero; the file momBal_bcL in inputDir would be ignored: remove it.\n");
+    assert(0);
+  }
   if (_bcBType != "freeSurface" && _bcBType != "remoteLoading" && _bcBType != "movingBase") {
     PetscPrintf(PETSC_COMM_WORLD,"Error: momBal_bcB_qd must be freeSurface, remoteLoading or movingBase (not %s).\n",_bcBType.c_str());
     assert(0);
