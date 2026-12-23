@@ -64,6 +64,16 @@ HardeningState::HardeningState(Domain& D, const Vec& T0)
     }
     VecRestoreArray(_SRefVec,&s); VecRestoreArrayRead(T0,&T); VecRestoreArrayRead(_gammaH,&g);
   }
+  { // H = 1 + a (S - S_ref) divides the strain rate: it must stay positive for every S in [0, 1]
+    PetscScalar lo = 0, hi = 0;
+    VecMin(_SRefVec,NULL,&lo); VecMax(_SRefVec,NULL,&hi);
+    const PetscScalar least = PetscMin(1.0 + _a*(_a > 0 ? 0.0 - hi : 1.0 - lo), 1.0);
+    if (!(least > 0)) {
+      PetscPrintf(PETSC_COMM_WORLD,"Error: hard_a = %g and a reference state of %g make the hardening factor 1 + a (S - S_ref) fall to %g.\n"
+        "       hard_a times S_ref must be below 1.\n",_a,hi,least);
+      assert(0);
+    }
+  }
   VecDuplicate(D._y,&_H);
   PetscObjectSetName((PetscObject) _H, "H");
 
