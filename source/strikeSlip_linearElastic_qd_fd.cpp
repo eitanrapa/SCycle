@@ -13,7 +13,7 @@ StrikeSlip_LinearElastic_qd_fd::StrikeSlip_LinearElastic_qd_fd(Domain&D)
     _guessSteadyStateICs(0),_computeSSMomBal(0),_forcingType("no"),_faultTypeScale(2.0),
     _evolveTemperature(0),_computeSSHeatEq(0),
     _cycleCount(0),_maxNumCycles(1e3),_phaseCount(0),
-    _deltaT(-1), _CFL(-1),_y(&D._y),_z(&D._z),_Req(NULL),
+    _deltaT(-1), _deltaT_fd(-1), _CFL(-1),_y(&D._y),_z(&D._z),_Req(NULL),
     _inDynamic(false),_allowed(false),
     _trigger_qd2fd(1e-3), _trigger_fd2qd(1e-3),
     _limit_qd(10*_vL), _limit_fd(1e-1),_limit_stride_fd(-1),_u0(NULL),
@@ -237,7 +237,7 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::loadSettings(const char *file)
     else if (var.compare("limit_qd")==0) { _limit_qd = atof(rhs.c_str() ); }
     else if (var.compare("limit_fd")==0) { _limit_fd = atof(rhs.c_str() ); }
     else if (var.compare("limit_stride_fd")==0) { _limit_stride_fd = atof(rhs.c_str() ); }
-    else if (var.compare("deltaT_fd")==0) { _deltaT = atof(rhs.c_str() ); }
+    else if (var.compare("deltaT_fd")==0) { _deltaT_fd = atof(rhs.c_str() ); }
     else if (var.compare("CFL")==0) { _CFL = atof(rhs.c_str() ); }
     else if (var.compare("maxNumCycles")==0) { _maxNumCycles = atoi(rhs.c_str() ); }
 
@@ -495,7 +495,7 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::computeTimeStep()
 
   // compute time step requested by user
   PetscScalar cfl_deltaT = _CFL * gcfl *  max_deltaT;
-  PetscScalar request_deltaT = _deltaT;
+  PetscScalar request_deltaT = _deltaT_fd; // from the input (_deltaT holds the last step of a checkpoint)
 
   _deltaT = max_deltaT; // ensure deltaT is assigned something sensible even if the conditionals have an error
   if (request_deltaT <= 0. && cfl_deltaT <= 0.) {
