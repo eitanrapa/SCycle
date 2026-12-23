@@ -1278,14 +1278,14 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::integrate(){
   if (_inDynamic) {
     double startTime_fd = MPI_Wtime();
     _inDynamic = true;
-    integrate_fd(isFirstPhase);
+    ierr = integrate_fd(isFirstPhase); CHKERRQ(ierr);
     _phaseCount++;
     _dynTime += MPI_Wtime() - startTime_fd;
   }
   if (!_inDynamic) {
     double startTime_qd = MPI_Wtime();
     _inDynamic = false;
-    integrate_qd(isFirstPhase);
+    ierr = integrate_qd(isFirstPhase); CHKERRQ(ierr);
     _phaseCount++;
     _qdTime += MPI_Wtime() - startTime_qd;
   }
@@ -1300,16 +1300,16 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::integrate(){
       double startTime_qd = MPI_Wtime();
       _allowed = false;
       _inDynamic = false;
-      prepare_fd2qd();
-      integrate_qd(0);
+      ierr = prepare_fd2qd(); CHKERRQ(ierr);
+      ierr = integrate_qd(0); CHKERRQ(ierr);
       _qdTime += MPI_Wtime() - startTime_qd;
     }
     else {
       double startTime_fd = MPI_Wtime();
       _allowed = false;
       _inDynamic = true;
-      prepare_qd2fd();
-      integrate_fd(0);
+      ierr = prepare_qd2fd(); CHKERRQ(ierr);
+      ierr = integrate_fd(0); CHKERRQ(ierr);
       _dynTime += MPI_Wtime() - startTime_fd;
     }
 
