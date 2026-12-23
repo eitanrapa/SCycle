@@ -370,7 +370,8 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::checkInput()
     PetscPrintf(PETSC_COMM_WORLD,"Error: hydraulicTimeIntType = implicit needs timeIntegrator = RK32_WBE or RK43_WBE (with %s the pressure would never be updated).\n",_timeIntegrator.c_str());
     assert(0);
   }
-  if (_thermalCoupling != "no" && (_timeIntegrator != "RK32_WBE" && _timeIntegrator != "RK43_WBE")) {
+  if ((_thermalCoupling != "no" || _evolveTemperature == 1) && (_timeIntegrator != "RK32_WBE" && _timeIntegrator != "RK43_WBE")) {
+    PetscPrintf(PETSC_COMM_WORLD,"Error: an evolving temperature needs timeIntegrator = RK32_WBE or RK43_WBE (with %s it would never change).\n",_timeIntegrator.c_str());
     assert(0);
   }
 

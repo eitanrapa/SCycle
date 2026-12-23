@@ -414,7 +414,8 @@ PetscErrorCode StrikeSlip_LinearElastic_qd::checkInput()
     PetscPrintf(PETSC_COMM_WORLD,"Error: hydraulicTimeIntType = implicit needs timeIntegrator = RK32_WBE or RK43_WBE (with %s the pressure would never be updated).\n",_timeIntegrator.c_str());
     assert(0);
   }
-  if (_thermalCoupling != "no" && (_timeIntegrator != "RK32_WBE" && _timeIntegrator != "RK43_WBE")) {
+  if ((_thermalCoupling != "no" || _evolveTemperature == 1) && (_timeIntegrator != "RK32_WBE" && _timeIntegrator != "RK43_WBE")) {
+    PetscPrintf(PETSC_COMM_WORLD,"Error: an evolving temperature needs timeIntegrator = RK32_WBE or RK43_WBE (with %s it would never change).\n",_timeIntegrator.c_str());
     assert(0);
   }
 
@@ -690,7 +691,7 @@ PetscErrorCode StrikeSlip_LinearElastic_qd::timeMonitor(PetscScalar time, PetscS
     for (size_t i = 0; i < _faults.size(); i++) { ierr = _faults[i]->writeStep(_viewer1D); CHKERRQ(ierr); }
     _series.flush();
     for (size_t i = 0; i < _pressures.size(); i++) { ierr = _pressures[i]->writeStep(_viewer1D); CHKERRQ(ierr); }
-    if (_thermalCoupling.compare("no")!=0) { _he->writeStep1D(_viewer1D); }
+    if (_thermalCoupling.compare("no")!=0 || _evolveTemperature == 1) { _he->writeStep1D(_viewer1D); }
   }
 
   if ( (_strideSeries > 0 && _currTime == _maxTime) || (_strideSeries > 0 && stepCount % _strideSeries == 0)) {
@@ -700,7 +701,7 @@ PetscErrorCode StrikeSlip_LinearElastic_qd::timeMonitor(PetscScalar time, PetscS
   if ( (_stride2D > 0 && _currTime == _maxTime) || (_stride2D > 0 && stepCount % _stride2D == 0)) {
     ierr = writeStep2D(_stepCount, _currTime, _deltaT); CHKERRQ(ierr); // this initializes _viewer2D and must go first
     ierr = _material->writeStep2D(_viewer2D); CHKERRQ(ierr);
-    if (_thermalCoupling.compare("no")!=0) { _he->writeStep2D(_viewer2D); }
+    if (_thermalCoupling.compare("no")!=0 || _evolveTemperature == 1) { _he->writeStep2D(_viewer2D); }
   }
 
   // a stop asked for by a signal checkpoints this step and ends the integration
@@ -713,7 +714,7 @@ PetscErrorCode StrikeSlip_LinearElastic_qd::timeMonitor(PetscScalar time, PetscS
     if (_quadEx != NULL) { ierr = _quadEx->writeCheckpoint(_viewer_chkpt); CHKERRQ(ierr); }
     if (_quadImex != NULL) { ierr = _quadImex->writeCheckpoint(_viewer_chkpt); CHKERRQ(ierr); }
     for (size_t i = 0; i < _pressures.size(); i++) { ierr = _pressures[i]->writeCheckpoint(_viewer_chkpt); CHKERRQ(ierr); }
-    if (_thermalCoupling.compare("no")!=0) { ierr = _he->writeCheckpoint(_viewer_chkpt); CHKERRQ(ierr); }
+    if (_thermalCoupling.compare("no")!=0 || _evolveTemperature == 1) { ierr = _he->writeCheckpoint(_viewer_chkpt); CHKERRQ(ierr); }
     // output so far is made consistent on disk first, then the checkpoint replaces the old one
     ierr = flushHDF5Viewer(_viewer1D); CHKERRQ(ierr);
     ierr = flushHDF5Viewer(_viewer2D); CHKERRQ(ierr);
@@ -1196,7 +1197,7 @@ PetscErrorCode StrikeSlip_LinearElastic_qd::writeContext()
   _material->writeContext(_outputDir, _viewer_context);
 
 
-  if (_thermalCoupling!="no") { _he->writeContext(_outputDir, _viewer_context); }
+  if (_he != NULL) { _he->writeContext(_outputDir, _viewer_context); }
   for (size_t i = 0; i < _pressures.size(); i++) { _pressures[i]->writeContext(_outputDir, _viewer_context); }
   if (_forcingType=="iceStream") {
     ierr = PetscViewerHDF5PushGroup(_viewer_context, "/momBal");                 CHKERRQ(ierr);

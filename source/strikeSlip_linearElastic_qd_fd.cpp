@@ -332,7 +332,8 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::checkInput()
     PetscPrintf(PETSC_COMM_WORLD,"Error: hydraulicTimeIntType = implicit needs timeIntegrator = RK32_WBE or RK43_WBE (with %s the pressure would never be updated).\n",_timeIntegrator.c_str());
     assert(0);
   }
-  if (_thermalCoupling != "no" && (_timeIntegrator != "RK32_WBE" && _timeIntegrator != "RK43_WBE")) {
+  if ((_thermalCoupling != "no" || _evolveTemperature == 1) && (_timeIntegrator != "RK32_WBE" && _timeIntegrator != "RK43_WBE")) {
+    PetscPrintf(PETSC_COMM_WORLD,"Error: an evolving temperature needs timeIntegrator = RK32_WBE or RK43_WBE (with %s it would never change).\n",_timeIntegrator.c_str());
     assert(0);
   }
 
@@ -1545,7 +1546,7 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::writeContext()
   _D->write(_viewer_context);
   _fault_qd->writeContext(_outputDir, _viewer_context);
   _material->writeContext(_outputDir, _viewer_context);
-  if (_thermalCoupling.compare("no")!=0) { _he->writeContext(_outputDir, _viewer_context); }
+  if (_he != NULL) { _he->writeContext(_outputDir, _viewer_context); }
   if (_hydraulicCoupling.compare("no")!=0) { _p->writeContext(_outputDir, _viewer_context); }
   if (_forcingType.compare("iceStream")==0) {
     ierr = PetscViewerHDF5PushGroup(_viewer_context, "/momBal");                 CHKERRQ(ierr);
@@ -2381,7 +2382,7 @@ double startTime = MPI_Wtime();
     if (_quadWaveEx != NULL && _inDynamic) { ierr = _quadWaveEx->writeCheckpoint(_viewer_chkpt); CHKERRQ(ierr); }
     //~ if (_quadWaveImex != NULL) { ierr = _quadWaveImex->writeCheckpoint(_viewer_chkpt); CHKERRQ(ierr); }
     if (_hydraulicCoupling.compare("no")!=0) { ierr = _p->writeCheckpoint(_viewer_chkpt);  CHKERRQ(ierr); }
-    if (_thermalCoupling.compare("no")!=0) { ierr = _he->writeCheckpoint(_viewer_chkpt); CHKERRQ(ierr); }
+    if (_thermalCoupling.compare("no")!=0 || _evolveTemperature == 1) { ierr = _he->writeCheckpoint(_viewer_chkpt); CHKERRQ(ierr); }
     // output so far is made consistent on disk first, then the checkpoint replaces the old one
     ierr = flushHDF5Viewer(_viewer1D); CHKERRQ(ierr);
     ierr = flushHDF5Viewer(_viewer2D); CHKERRQ(ierr);
