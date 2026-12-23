@@ -39,7 +39,7 @@ class GrainSizeEvolution
     // material properties
     Vec                   _A,_QR,_p; // static grain growth parameters
     Vec                   _f; // fraction of mechanical work done by dislocation creep that reduces grain size
-    Vec                   _gamma; // (GJ/m^2) specific surface energy
+    Vec                   _gamma; // (kJ/m^2) specific surface energy: 1 J/m^2 is 1e-3
     PetscScalar           _c; // geometric constant
     std::vector<double>   _AVals,_ADepths,_QRVals,_QRDepths,_pVals,_pDepths,_fVals,_fDepths,_gammaVals,_gammaDepths;
     std::vector<double>   _dVals,_dDepths; // for initialization

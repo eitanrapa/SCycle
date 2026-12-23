@@ -268,7 +268,7 @@ def main():
                       'grainSizeEv_AVals = [1e-16 1e-16] # quartz, Tokle & Hirth (2021)',
                       'grainSizeEv_ADepths = [0 500]', 'grainSizeEv_QRVals = [16100 16100]', 'grainSizeEv_QRDepths = [0 500]',
                       'grainSizeEv_pVals = [3 3]', 'grainSizeEv_pDepths = [0 500]',
-                      'grainSizeEv_gammaVals = [1 1]', 'grainSizeEv_gammaDepths = [0 500]', 'grainSizeEv_c = 3.14159',
+                      'grainSizeEv_gammaVals = [1e-3 1e-3] # 1 J/m^2 (the unit is kJ/m^2)', 'grainSizeEv_gammaDepths = [0 500]', 'grainSizeEv_c = 3.14159',
                       'grainSizeEv_fVals = [0.015 0.015]', 'grainSizeEv_fDepths = [0 500]']
     if args.single:
         lines += ['interiorFaults = [fault]', 'fault_y = %.12g # (km)' % y1]
