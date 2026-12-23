@@ -61,6 +61,11 @@ StrikeSlip_PowerLaw_qd::StrikeSlip_PowerLaw_qd(Domain&D)
 
   _he = new HeatEquation(D); // heat equation
   if (_thermalCoupling == "coupled") { VecCopy(_he->_T,_material->_T); }
+  else if (_thermalCoupling == "no" && _he->_wRadioHeatGen == "yes" && !_he->_A0Vals.empty()
+      && *std::max_element(_he->_A0Vals.begin(),_he->_A0Vals.end()) > 0) {
+    PetscPrintf(PETSC_COMM_WORLD,"Note: with thermalCoupling = no the flow law takes the temperature of TVals, without the radiogenic part of he_A0Vals\n"
+      "      (which is in the written Tamb).\n");
+  }
 
   // the boundary fault at y = 0, unless the left boundary is loaded remotely (full domain)
   _body2fault = &(D._scatters["body2L"]);
