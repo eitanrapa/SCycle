@@ -906,7 +906,7 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::initiateIntegrand_fd()
     ierr = VecCopy(_material->_u,var); CHKERRQ(ierr);
     _varFD["u"] = var;
   }
-  ierr = VecSet(_u0,0.0); CHKERRQ(ierr);
+  if (!_D->_restartFromChkpt) { ierr = VecSet(_u0,0.0); CHKERRQ(ierr); } // else loaded from the checkpoint
 
   // if solving the heat equation, add temperature to varFD
   if (_evolveTemperature == 1) {

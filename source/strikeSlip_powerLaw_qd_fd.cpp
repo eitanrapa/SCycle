@@ -739,9 +739,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::initiateIntegrand_fd()
     ierr = VecCopy(_material->_u,var);
     _varFD["u"] = var;
   }
-  //~ if (!_D->_restartFromChkpt) {
-    VecSet(_u0,0.0);
-  //~ }
+  if (!_D->_restartFromChkpt) { VecSet(_u0,0.0); } // else loaded from the checkpoint
 
 
   // if solving the heat equation, add temperature to varFD
