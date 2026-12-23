@@ -1517,6 +1517,8 @@ PetscErrorCode PressureEq::dp_dt(const PetscScalar time, const map<string, Vec> 
 
   if (_permPressureDependent.compare("yes") == 0 || _permSlipDependent.compare("yes") == 0) {
     if (_permPressureDependent.compare("yes") == 0) {
+      // with both laws k_p is the evolving, slip-dependent permeability, on which the pressure law acts (as in be)
+      if (_permSlipDependent.compare("yes") == 0) { VecCopy(_k_p, _k_slip); }
       updatePermPressureDependent();
     }
     // this part is computationally expensive due to update at every single time integration step
@@ -1574,6 +1576,7 @@ PetscErrorCode PressureEq::dp_dt(const PetscScalar time, const map<string, Vec> 
   VecPointwiseDivide(p_t, p_t, _rho_f);
   VecPointwiseDivide(p_t, p_t, _n_p);
   VecPointwiseDivide(p_t, p_t, _beta_p);
+  if (_permPressureDependent.compare("yes") == 0 && _permSlipDependent.compare("yes") == 0) { VecCopy(_k_slip, _k_p); } // the evolving one again
 
   VecDestroy(&rhog);
   VecDestroy(&rhog_y);
