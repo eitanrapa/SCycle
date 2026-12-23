@@ -460,11 +460,38 @@ PetscErrorCode Fault::setThermalFields(const Vec& T, const Vec& k, const Vec& c)
   VecScatterEnd(*_body2fault, c, _c, INSERT_VALUES, SCATTER_FORWARD);
 
   _scatterTime += MPI_Wtime() - scatterStart;
+  ierr = updateVw(); CHKERRQ(ierr);
 
    #if VERBOSE > 1
     PetscPrintf(PETSC_COMM_WORLD,"Ending %s in %s\n",funcName.c_str(),FILENAME);
   #endif
 
+  return ierr;
+}
+
+
+// flash heating with VwType = function_of_Tw: the weakening velocity at the fault's present temperature
+PetscErrorCode Fault::updateVw()
+{
+  PetscErrorCode ierr = 0;
+  if (_stateLaw != "flashHeating" || _VwType != "function_of_Tw") { return ierr; }
+  PetscInt lo, hi;
+  PetscScalar *Vw;
+  const PetscScalar *T,*rho,*c,*k,*Tw;
+  ierr = VecGetOwnershipRange(_Vw,&lo,&hi); CHKERRQ(ierr);
+  ierr = VecGetArray(_Vw,&Vw); CHKERRQ(ierr);
+  ierr = VecGetArrayRead(_T,&T); CHKERRQ(ierr);
+  ierr = VecGetArrayRead(_rho,&rho); CHKERRQ(ierr);
+  ierr = VecGetArrayRead(_c,&c); CHKERRQ(ierr);
+  ierr = VecGetArrayRead(_k,&k); CHKERRQ(ierr);
+  ierr = VecGetArrayRead(_Tw,&Tw); CHKERRQ(ierr);
+  for (PetscInt Jj = 0; Jj < hi - lo; Jj++) { Vw[Jj] = flashHeating_Vw(T[Jj],rho[Jj],c[Jj],k[Jj],_D_fh,Tw[Jj],_tau_c); }
+  ierr = VecRestoreArray(_Vw,&Vw); CHKERRQ(ierr);
+  ierr = VecRestoreArrayRead(_T,&T); CHKERRQ(ierr);
+  ierr = VecRestoreArrayRead(_rho,&rho); CHKERRQ(ierr);
+  ierr = VecRestoreArrayRead(_c,&c); CHKERRQ(ierr);
+  ierr = VecRestoreArrayRead(_k,&k); CHKERRQ(ierr);
+  ierr = VecRestoreArrayRead(_Tw,&Tw); CHKERRQ(ierr);
   return ierr;
 }
 
@@ -484,6 +511,7 @@ PetscErrorCode Fault::updateTemperature(const Vec& T)
     VecScatterBegin(*_body2fault, T, _T, INSERT_VALUES, SCATTER_FORWARD);
     VecScatterEnd(*_body2fault, T, _T, INSERT_VALUES, SCATTER_FORWARD);
     _scatterTime += MPI_Wtime() - scatterStart;
+    ierr = updateVw(); CHKERRQ(ierr);
   }
 
    #if VERBOSE > 1

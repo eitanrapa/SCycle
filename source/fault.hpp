@@ -156,6 +156,7 @@ public:
   PetscErrorCode setFields(Domain&D);
   PetscErrorCode setThermalFields(const Vec& T, const Vec& k, const Vec& c);
   PetscErrorCode updateTemperature(const Vec& T);
+  PetscErrorCode updateVw(); // flash heating: the weakening velocity from the fault's temperature
   PetscErrorCode setVecFromVectors(Vec&, vector<double>&,vector<double>&);
   PetscErrorCode setVecFromVectors(Vec& vec, vector<double>& vals,vector<double>& depths, const PetscScalar maxVal);
 

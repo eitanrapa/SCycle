@@ -1895,6 +1895,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::d_dt(const PetscScalar time, const Pet
     ierr = _he->d_dt(time,V,tau,sdev,dgV_sh,Tn,dTdt); CHKERRQ(ierr);
     VecWAXPY(varNext["Temp"], deltaT, dTdt, Tn); // Tn+1 = deltaT * dTdt + Tn
     _he->setTemp(varNext["Temp"]); // keep heat equation T up to date
+    if (_thermalCoupling == "coupled") { ierr = _fault_fd->updateTemperature(varNext["Temp"]); CHKERRQ(ierr); } // flash heating
     VecDestroy(&dTdt);
     VecDestroy(&dgV_sh);
   }
