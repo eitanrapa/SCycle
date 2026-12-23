@@ -2097,8 +2097,6 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::computePenaltyVectors()
   }
   VecScatterBegin(_D->_scatters["body2L"], alphay, _fault_fd->_alphay, INSERT_VALUES, SCATTER_FORWARD);
   VecScatterEnd(_D->_scatters["body2L"], alphay, _fault_fd->_alphay, INSERT_VALUES, SCATTER_FORWARD);
-  VecDestroy(&alphay);
-  VecDestroy(&alphaz);
 
   // compute vectors
   VecDuplicate(*_y, &_ay);
@@ -2107,20 +2105,27 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::computePenaltyVectors()
   PetscInt Ii,Istart,Iend;
   VecGetOwnershipRange(_ay,&Istart,&Iend);
   PetscScalar *ay;
+  const PetscScalar *hy,*hz;                     // the quadrature weights of the boundary cells in km (h11 times dy/dq)
   VecGetArray(_ay,&ay);
+  VecGetArrayRead(alphay,&hy);
+  VecGetArrayRead(alphaz,&hz);
   PetscInt Jj = 0;
   for (Ii=Istart;Ii<Iend;Ii++) {
     ay[Jj] = 0;
-    if ( (Ii/_D->_Nz == _D->_Ny-1) && (_fd_bcRType.compare("outGoingCharacteristics") == 0) ) { ay[Jj] += 0.5 / h11y; }
-    if ( (Ii%_D->_Nz == 0) && (_fd_bcTType.compare("outGoingCharacteristics") == 0 )) { ay[Jj] += 0.5 / h11z; }
-    if ( ((Ii+1)%_D->_Nz == 0) && (_fd_bcBType.compare("outGoingCharacteristics") == 0) ) { ay[Jj] += 0.5 / h11z; }
+    if ( (Ii/_D->_Nz == _D->_Ny-1) && (_fd_bcRType.compare("outGoingCharacteristics") == 0) ) { ay[Jj] += 0.5 / hy[Jj]; }
+    if ( (Ii%_D->_Nz == 0) && (_fd_bcTType.compare("outGoingCharacteristics") == 0 )) { ay[Jj] += 0.5 / hz[Jj]; }
+    if ( ((Ii+1)%_D->_Nz == 0) && (_fd_bcBType.compare("outGoingCharacteristics") == 0) ) { ay[Jj] += 0.5 / hz[Jj]; }
 
     if ( (Ii/_D->_Nz == 0) && ( _fd_bcLType.compare("outGoingCharacteristics") == 0 ||
       _fd_bcLType.compare("symmFault") == 0 || _fd_bcLType.compare("rigidFault") == 0 ) )
-    { ay[Jj] += 0.5 / h11y; }
+    { ay[Jj] += 0.5 / hy[Jj]; }
     Jj++;
   }
   VecRestoreArray(_ay,&ay);
+  VecRestoreArrayRead(alphay,&hy);
+  VecRestoreArrayRead(alphaz,&hz);
+  VecDestroy(&alphay);
+  VecDestroy(&alphaz);
 
   ierr = VecPointwiseMult(_ay, _ay, _material->_cs); CHKERRQ(ierr);
 
