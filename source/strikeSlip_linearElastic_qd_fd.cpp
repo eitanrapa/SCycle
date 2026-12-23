@@ -776,6 +776,11 @@ bool StrikeSlip_LinearElastic_qd_fd::checkSwitchRegime(const Fault* fault)
   // Otherwise, first check if switching from qd to fd, or from fd to qd, is allowed:
   // switching from fd to qd is allowed if maxV has ever been > limit_dyn
   if( _inDynamic && !_allowed && maxV > _limit_fd) { _allowed = true; }
+  // or once it is past its peak: an earthquake that never reaches limit_fd ends as well
+  if (_inDynamic) {
+    _peakV = max(_peakV,maxV);
+    if (maxV < 0.5*_peakV) { _allowed = true; }
+  }
 
   // switching from qd to fd is allowed if maxV has ever been < limit_qd
   if( !_inDynamic && !_allowed && maxV < _limit_qd) { _allowed = true; }
@@ -1029,6 +1034,8 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::prepare_qd2fd()
   // switch strides to qd values
   _stride1D = _stride1D_fd;
   _stride2D = _stride2D_fd;
+
+  _peakV = 0; // of the phase that begins
 
   // save current variables as n-1 time step
   ierr = VecCopy(_fault_qd->_slip,_varFDPrev["slip"]); CHKERRQ(ierr);

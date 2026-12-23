@@ -71,6 +71,8 @@ private:
   Vec          _ay;
   Vec          _alphay;
   bool         _inDynamic,_allowed;
+  bool         _bridging = false; // during the single quasi-dynamic step from one regime to the other
+  PetscScalar  _peakV = 0; // (m/s) largest slip rate of the present dynamic phase
   PetscScalar  _trigger_qd2fd, _trigger_fd2qd, _limit_qd, _limit_fd, _limit_stride_fd;
 
   // time stepping data
