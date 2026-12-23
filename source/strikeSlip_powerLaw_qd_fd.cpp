@@ -841,8 +841,9 @@ double startTime = MPI_Wtime();
   }
 
   // a stop asked for by a signal checkpoints this step and ends the integration
-  const bool stop = checkStopRequest();
-  if ( _D->_saveChkpts == 1 && ((strideChkpt > 0 && stepCount % strideChkpt == 0) || (_currTime == _maxTime) || stop) ) {
+  // (not on the single step that bridges the regimes: neither integrator's state is complete there; the next step serves)
+  const bool stop = _bridging ? false : checkStopRequest();
+  if ( _D->_saveChkpts == 1 && !_bridging && ((strideChkpt > 0 && stepCount % strideChkpt == 0) || (_currTime == _maxTime) || stop) ) {
     ierr = writeCheckpoint();                                           CHKERRQ(ierr);
     ierr = _D->writeCheckpoint(_viewer_chkpt);                          CHKERRQ(ierr);
     ierr = _material->writeCheckpoint(_viewer_chkpt);                   CHKERRQ(ierr);
@@ -1526,7 +1527,9 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::prepare_qd2fd()
 
   // take 1 quasidynamic time step to compute variables at time n
   _inDynamic = 0;
-  integrate_singleQDTimeStep();
+  _bridging = true;
+  ierr = integrate_singleQDTimeStep(); CHKERRQ(ierr);
+  _bridging = false;
   _inDynamic = 1;
 
   // update varFD to reflect latest values
