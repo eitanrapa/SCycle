@@ -79,11 +79,16 @@ StrikeSlip_PowerLaw_qd::StrikeSlip_PowerLaw_qd(Domain&D)
   _material->setInteriorFaults(_lifts);
   extendTimeIntInds(_timeIntInds,_scale,_faults); // a timeIntInds listing slip or psi covers every fault
   prepareCohesion(_timeIntInds,_scale,_faults,_timeIntegrator); // evolving cohesion: error control, integrator
-  if (_thermalCoupling.compare("no")!=0 && _stateLaw.compare("flashHeating")==0) {
+  for (size_t i = 0; i < _faults.size(); i++) { // each fault's own state law decides
+    if (_faults[i]->_stateLaw != "flashHeating") { continue; }
+    if (_thermalCoupling == "no") {
+      PetscPrintf(PETSC_COMM_WORLD,"Error: flash heating on %s needs thermalCoupling = coupled or uncoupled.\n",_faults[i]->_name.c_str());
+      assert(0);
+    }
     Vec T; VecDuplicate(_D->_y,&T);
     if (_thermalCoupling == "coupled") { _he->getTemp(T); }
     else { VecCopy(_he->_Tamb,T); } // an uncoupled fault keeps the ambient temperature, also after a restart
-    for (size_t i = 0; i < _faults.size(); i++) { _faults[i]->setThermalFields(T,_he->_k,_he->_c); }
+    _faults[i]->setThermalFields(T,_he->_k,_he->_c);
     VecDestroy(&T);
   }
 

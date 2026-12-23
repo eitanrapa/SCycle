@@ -66,8 +66,13 @@ StrikeSlip_LinearElastic_qd::StrikeSlip_LinearElastic_qd(Domain &D)
   // a timeIntInds listing slip or psi covers every fault
   extendTimeIntInds(_timeIntInds,_scale,_faults);
   prepareCohesion(_timeIntInds,_scale,_faults,_timeIntegrator); // evolving cohesion: error control, integrator
-  if (_thermalCoupling != "no" && _stateLaw == "flashHeating") {
-    for (size_t i = 0; i < _faults.size(); i++) { _faults[i]->setThermalFields(_he->_Tamb,_he->_k,_he->_c); }
+  for (size_t i = 0; i < _faults.size(); i++) { // each fault's own state law decides
+    if (_faults[i]->_stateLaw != "flashHeating") { continue; }
+    if (_thermalCoupling == "no") {
+      PetscPrintf(PETSC_COMM_WORLD,"Error: flash heating on %s needs thermalCoupling = coupled or uncoupled.\n",_faults[i]->_name.c_str());
+      assert(0);
+    }
+    _faults[i]->setThermalFields(_he->_Tamb,_he->_k,_he->_c);
   }
 
   // pressure diffusion equation
