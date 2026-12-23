@@ -87,7 +87,7 @@ StrikeSlip_PowerLaw_qd::StrikeSlip_PowerLaw_qd(Domain&D)
   }
 
   // interior faults with heat: each fault's work spread over a Gaussian of width wVals centred on it
-  if (!_interiorFaultNames.empty() && _evolveTemperature == 1) {
+  if (!_interiorFaultNames.empty() && _evolveTemperature == 1 && _he->_wFrictionalHeating == "yes") {
     if (!(_he->_wMax > 0)) {
       PetscPrintf(PETSC_COMM_WORLD,"Error: interior faults need a finite-width frictional heat source, wVals > 0 (wVals = 0 puts\n"
         "       it into a boundary flux, which only a boundary fault has).\n");

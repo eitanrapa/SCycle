@@ -101,7 +101,7 @@ StrikeSlip_LinearElastic_qd::StrikeSlip_LinearElastic_qd(Domain &D)
   _material->setInteriorFaults(_lifts);
 
   // interior faults with heat: each fault's work spread over a Gaussian of width wVals centred on it
-  if (!_interiorFaultNames.empty() && _he != NULL) {
+  if (!_interiorFaultNames.empty() && _he != NULL && _he->_wFrictionalHeating == "yes") {
     if (!(_he->_wMax > 0)) {
       PetscPrintf(PETSC_COMM_WORLD,"Error: interior faults need a finite-width frictional heat source, wVals > 0 (wVals = 0 puts\n"
         "       it into a boundary flux, which only a boundary fault has).\n");
