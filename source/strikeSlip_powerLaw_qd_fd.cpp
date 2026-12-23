@@ -1535,6 +1535,8 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::prepare_qd2fd()
   VecCopy(_material->_u,_varFD["u"]);
   if (_evolveTemperature == 1) { VecCopy(_varIm["Temp"], _varFD["Temp"]); } // if evolving temperature (Temp is only integrated then)
 
+  if (_hydraulicCoupling == "coupled") { ierr = _fault_fd->setSNEff(_p->_p); CHKERRQ(ierr); } // held during the phase
+
   // now change u to du
   VecAXPY(_varFD["u"],-1.0,_varFDPrev["u"]);
   VecCopy(_varFDPrev["u"],_u0);
@@ -1869,6 +1871,19 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::d_dt(const PetscScalar time, const Pet
   if (_qd_bcRType.compare("remoteLoading")==0) {
     ierr = VecSet(_material->_bcR,_vL*time/_faultTypeScale);CHKERRQ(ierr);
     ierr = VecAXPY(_material->_bcR,1.0,_material->_bcRShift);CHKERRQ(ierr);
+  }
+
+  // the pore pressure is held during a dynamic phase; slip-dependent permeability goes on evolving (exactly over the step)
+  if (_hydraulicCoupling != "no" && _p->_permSlipDependent == "yes") {
+    map<string,Vec>& qd = (_varIm.find("permeability") != _varIm.end()) ? _varIm : _varQSEx; // where it is integrated
+    if (qd.find("permeability") != qd.end()) {
+      Vec kNew;
+      ierr = VecDuplicate(qd["permeability"],&kNew); CHKERRQ(ierr);
+      ierr = _p->relaxPermeability(_fault_fd->_slipVel,qd["permeability"],deltaT,kNew); CHKERRQ(ierr);
+      ierr = VecCopy(kNew,qd["permeability"]); CHKERRQ(ierr);
+      ierr = _p->setPremeability(kNew); CHKERRQ(ierr);
+      ierr = VecDestroy(&kNew); CHKERRQ(ierr);
+    }
   }
 
   // explicitly integrate heat equation using forward Euler
