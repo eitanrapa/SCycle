@@ -290,7 +290,10 @@ bool PressureEq::parseSetting(const string& var, const string& rhs, const string
   else if (var.compare("bcB_ratio") == 0) { _bcB_ratio = atof(rhs.c_str()); }
   else if (var.compare("bcB_type") == 0) { _bcB_type = rhs.c_str(); }
   // prescribed basal recharge
-  else if (var.compare("bcB_q0") == 0) { _bcB_q0 = atof(rhs.c_str()); }
+  else if (var.compare("bcB_q0") == 0) {
+    _bcB_q0 = atof(rhs.c_str());
+    if (_bcB_q0 < 0) { PetscPrintf(PETSC_COMM_WORLD,"Error: %sbcB_q0 = %g must not be negative (m/s, upwards).\n",_prefix.c_str(),_bcB_q0); assert(0); }
+  }
   else if (var.compare("bcB_pulseShape") == 0) { _pulseShape = rhs.c_str(); }
   else if (var.compare("bcB_pulseAmp") == 0) { _pulseAmp.clear(); loadVectorFromInputFile(rhsFull, _pulseAmp); }
   else if (var.compare("bcB_pulseCentre") == 0) { _pulseCentre.clear(); loadVectorFromInputFile(rhsFull, _pulseCentre); }
