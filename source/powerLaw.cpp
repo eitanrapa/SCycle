@@ -61,7 +61,7 @@ PowerLaw::PowerLaw(Domain& D,std::string bcRType,std::string bcTType,std::string
     PetscErrorCode ierrChkpt = loadCheckpoint(); CHKERRABORT(PETSC_COMM_WORLD,ierrChkpt);
   }
   else if (_D->_restartFromChkptSS) {
-    loadCheckpointSS();
+    PetscErrorCode ierrChkpt = loadCheckpointSS(); CHKERRABORT(PETSC_COMM_WORLD,ierrChkpt);
   }
   else { loadFieldsFromFiles(); }
 

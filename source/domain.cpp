@@ -46,7 +46,7 @@ Domain::Domain(const char *file)
   // Each loader clears its flag when its files are missing.
   if (_restartFromChkpt) { PetscErrorCode ierr = loadCheckpoint(); CHKERRABORT(PETSC_COMM_WORLD,ierr); }
   if (_restartFromChkpt) { _restartFromChkptSS = 0; } // a full checkpoint supersedes a steady-state restart
-  else if (_restartFromChkptSS) { loadCheckpointSS(); }
+  else if (_restartFromChkptSS) { PetscErrorCode ierr = loadCheckpointSS(); CHKERRABORT(PETSC_COMM_WORLD,ierr); }
   if (!_restartFromChkpt && !_restartFromChkptSS) { setFields(); }
   setScatters();
   { PetscErrorCode ierr = checkGrid(); CHKERRABORT(PETSC_COMM_WORLD,ierr); }

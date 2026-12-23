@@ -60,7 +60,7 @@ StrikeSlip_PowerLaw_qd_fd::StrikeSlip_PowerLaw_qd_fd(Domain&D)
     _guessSteadyStateICs = 0;
   }
   if (_D->_restartFromChkptSS) {
-    loadCheckpointSS();
+    PetscErrorCode ierrChkpt = loadCheckpointSS(); CHKERRABORT(PETSC_COMM_WORLD,ierrChkpt);
     _guessSteadyStateICs = 0;
   }
 

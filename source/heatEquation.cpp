@@ -36,7 +36,7 @@ HeatEquation::HeatEquation(Domain& D)
   setFields();
 
   if (_D->_restartFromChkpt) { PetscErrorCode ierr = loadCheckpoint(); CHKERRABORT(PETSC_COMM_WORLD,ierr); }
-  else if (_D->_restartFromChkptSS) { loadCheckpointSS(); }
+  else if (_D->_restartFromChkptSS) { PetscErrorCode ierr = loadCheckpointSS(); CHKERRABORT(PETSC_COMM_WORLD,ierr); }
   else { loadFieldsFromFiles(); }
 
   if (_D->_restartFromChkpt == 0 && _D->_restartFromChkptSS == 0 &&_loadICs == 0 && _isMMS == 0 ) {

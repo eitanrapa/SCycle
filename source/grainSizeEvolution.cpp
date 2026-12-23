@@ -26,7 +26,7 @@ GrainSizeEvolution::GrainSizeEvolution(Domain& D)
   setMaterialParameters();
 
   if (_D->_restartFromChkpt) { PetscErrorCode ierr = loadCheckpoint(); CHKERRABORT(PETSC_COMM_WORLD,ierr); }
-  else if (_D->_restartFromChkptSS) { loadCheckpointSS(); }
+  else if (_D->_restartFromChkptSS) { PetscErrorCode ierr = loadCheckpointSS(); CHKERRABORT(PETSC_COMM_WORLD,ierr); }
   else { loadFieldsFromFiles(); }
 
   #if VERBOSE > 1
