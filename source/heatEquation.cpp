@@ -1803,6 +1803,20 @@ PetscErrorCode HeatEquation::setUpTransientProblem()
     CHKERRQ(ierr);
   #endif
 
+  if (_linSolver == "MUMPSCHOLESKY") { // I - dt D2/(rho c) is symmetric only where rho c is uniform
+    Vec rc;
+    PetscReal lo = 0, hi = 0;
+    ierr = VecDuplicate(_rho,&rc); CHKERRQ(ierr);
+    ierr = VecPointwiseMult(rc,_rho,_c); CHKERRQ(ierr);
+    ierr = VecMin(rc,NULL,&lo); CHKERRQ(ierr);
+    ierr = VecMax(rc,NULL,&hi); CHKERRQ(ierr);
+    ierr = VecDestroy(&rc); CHKERRQ(ierr);
+    if (hi - lo > 1e-12*hi) {
+      PetscPrintf(PETSC_COMM_WORLD,"Note: rho c varies, so the matrix of the heat equation is not symmetric: linSolver_heateq = MUMPSLU is used.\n");
+      _linSolver = "MUMPSLU";
+    }
+  }
+
   // ensure BCs are all 0
   VecSet(_bcR,0.);
   VecSet(_bcT,0.);
