@@ -558,8 +558,16 @@ PetscErrorCode sbp_midpointCoef(const Vec& coef,const Mat& diagTemplate,const Pe
   std::vector<PetscInt> nb(n > 0 ? n : 1);
   for (PetscInt Ii = Istart; Ii < Iend; Ii++) {
     PetscInt Jj = Ii;
-    if (alongY) { if (Ii + Nz < N) { Jj = Ii + Nz; } }
-    else { if (Ii % Nz != Nz - 1) { Jj = Ii + 1; } }
+    // the closure row at the far end (third from last) is the mirror image of the third row, which takes the midpoint towards
+    // the interior: it needs the one before it, not the one after it
+    if (alongY) {
+      if (Ii/Nz == N/Nz - 3) { Jj = Ii - Nz; }
+      else if (Ii + Nz < N) { Jj = Ii + Nz; }
+    }
+    else {
+      if (Ii % Nz == Nz - 3) { Jj = Ii - 1; }
+      else if (Ii % Nz != Nz - 1) { Jj = Ii + 1; }
+    }
     nb[Ii - Istart] = Jj;
   }
 
