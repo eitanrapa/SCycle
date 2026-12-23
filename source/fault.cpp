@@ -2863,13 +2863,22 @@ PetscErrorCode agingLaw_theta_Vec(Vec& dstate, const Vec& theta, const Vec& slip
   return ierr;
 }
 
+// Friction of steady sliding at V > 0, regularized like the friction law itself: psi_ss = f0 - b ln(V/v0) put into it. The
+// logarithmic form f0 + (a-b) ln(V/v0), its limit for all but tiny values, turns negative where a - b is large and V small
+// (below 31 km with ex2's profile): friction never is, so the state fell for ever and the fault lost its strength.
+static PetscScalar steadyFriction(const PetscScalar absV, const PetscScalar a, const PetscScalar b, const PetscScalar f0, const PetscScalar v0)
+{
+  return a*asinh( (absV/2./v0)*expPsiA(f0 - b*log(absV/v0),a) );
+}
+
+
 // state evolution law: slip law, state variable: psi
 PetscScalar slipLaw_psi(const PetscScalar& psi, const PetscScalar& slipVel, const PetscScalar& a, const PetscScalar& b, const PetscScalar& f0, const PetscScalar& v0, const PetscScalar& Dc)
 {
   if (slipVel == 0) { return 0.0; }
 
   PetscScalar absV = abs(slipVel);
-  PetscScalar fss = f0 + (a-b)*log(absV/v0); // not regularized
+  PetscScalar fss = steadyFriction(absV,a,b,f0,v0);
   //~ PetscScalar fss =(a-b)*asinh( (double) absV/v0/2.0 * exp(f0/(a-b)));  // regularized
 
   //~ PetscScalar f = psi + a*log(absV/v0); // not regularized
@@ -2972,7 +2981,7 @@ PetscScalar flashHeating_psi(const PetscScalar& psi, const PetscScalar& slipVel,
   PetscScalar absV = abs(slipVel);
 
   // compute fss
-  PetscScalar fLV = f0 + (a-b)*log(absV/v0); // not regularized
+  PetscScalar fLV = steadyFriction(absV,a,b,f0,v0);
   //~ PetscScalar fLV =(a-b)*asinh( (double) absV/v0/2.0 * exp(f0/(a-b)));  // regularized
   PetscScalar fss = fLV;
 
