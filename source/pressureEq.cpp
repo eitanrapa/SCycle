@@ -1123,7 +1123,7 @@ PetscErrorCode PressureEq::computeInitialSteadyStatePressure(Domain &D)
   }
 
   double startTime = MPI_Wtime();
-  ierr = KSPSolve(ksp, rhs, _p); CHKERRQ(ierr);
+  ierr = solveKSP(ksp,rhs,_p,"the steady-state pressure equation"); CHKERRQ(ierr);
   _linSolveTime += MPI_Wtime() - startTime;
   _linSolveCount++;
 
@@ -1929,7 +1929,7 @@ PetscErrorCode PressureEq::be(const PetscScalar time, const map<string, Vec> &va
 
     tmpTime = MPI_Wtime();
     ierr = KSPSetOperators(_ksp, D2_rho_n_beta, D2_rho_n_beta); CHKERRQ(ierr);
-    ierr = KSPSolve(_ksp, rhs, _p); CHKERRQ(ierr);
+    ierr = solveKSP(_ksp,rhs,_p,"the pressure equation"); CHKERRQ(ierr);
 
     // calculate relative error
     PetscReal err=0.0, s=0.0;

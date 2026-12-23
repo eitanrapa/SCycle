@@ -682,7 +682,7 @@ PetscErrorCode LinearElastic::computeU()
 
   // solve for displacement
   double startTime = MPI_Wtime();
-  ierr = KSPSolve(_ksp,_rhs,_u); CHKERRQ(ierr);
+  ierr = solveKSP(_ksp,_rhs,_u,"the momentum balance"); CHKERRQ(ierr);
   _linSolveTime += MPI_Wtime() - startTime;
   _linSolveCount++;
 
@@ -1233,7 +1233,7 @@ PetscErrorCode LinearElastic::setMMSInitialConditions(const PetscScalar time)
 
   // solve for displacement
   double startTime = MPI_Wtime();
-  ierr = KSPSolve(_ksp,_rhs,_u); CHKERRQ(ierr);
+  ierr = solveKSP(_ksp,_rhs,_u,"the momentum balance"); CHKERRQ(ierr);
   _linSolveTime += MPI_Wtime() - startTime;
   _linSolveCount++;
   ierr = setSurfDisp();

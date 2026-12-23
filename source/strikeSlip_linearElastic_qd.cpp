@@ -872,7 +872,7 @@ PetscErrorCode StrikeSlip_LinearElastic_qd::computeSurfVel()
     ierr = _lifts[i]->setSlip(_faults[i]->_slipVel,A); CHKERRQ(ierr);
     ierr = _lifts[i]->addToRhs(A,_rhsVel); CHKERRQ(ierr);
   }
-  ierr = KSPSolve(_material->_ksp,_rhsVel,_vel); CHKERRQ(ierr);
+  ierr = solveKSP(_material->_ksp,_rhsVel,_vel,"the surface velocity"); CHKERRQ(ierr);
   for (size_t i = 0; i < _faults.size(); i++) { // the lifts again hold the current slip
     if (_lifts[i] == NULL) { continue; }
     ierr = _lifts[i]->setSlip(_faults[i]->_slip,A); CHKERRQ(ierr);

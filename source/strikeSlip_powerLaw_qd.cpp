@@ -1633,7 +1633,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::computeSurfVel()
     ierr = _lifts[i]->setSlip(_faults[i]->_slipVel,A,_interiorFaultKinkSource == 1 ? &_viscSourceRate : NULL); CHKERRQ(ierr);
     ierr = _lifts[i]->addToRhs(A,_rhsVel); CHKERRQ(ierr);
   }
-  ierr = KSPSolve(_material->_ksp,_rhsVel,_vel); CHKERRQ(ierr);
+  ierr = solveKSP(_material->_ksp,_rhsVel,_vel,"the surface velocity"); CHKERRQ(ierr);
 
   // the lifts again hold the current slip, with the current viscous source
   if (!_interiorFaultNames.empty()) {

@@ -743,7 +743,7 @@ PetscErrorCode PowerLaw::setMMSInitialConditions(const PetscScalar time)
 
   // solve for displacement
   double startTime = MPI_Wtime();
-  ierr = KSPSolve(_ksp,_rhs,_u); CHKERRQ(ierr);
+  ierr = solveKSP(_ksp,_rhs,_u,"the momentum balance"); CHKERRQ(ierr);
   _linSolveTime += MPI_Wtime() - startTime;
   _linSolveCount++;
   ierr = setSurfDisp(); CHKERRQ(ierr);
@@ -991,7 +991,7 @@ PetscErrorCode PowerLaw::computeU()
 
   // solve for displacement
   double startTime = MPI_Wtime();
-  ierr = KSPSolve(_ksp,_rhs,_u);CHKERRQ(ierr);
+  ierr = solveKSP(_ksp,_rhs,_u,"the momentum balance"); CHKERRQ(ierr);
   _linSolveTime += MPI_Wtime() - startTime;
   _linSolveCount++;
 
@@ -1975,7 +1975,7 @@ PetscErrorCode PowerLaw::updateSSa(map<string,Vec>& varSS)
   setupKSP(_ksp_eta,_pc_eta,A,_linSolverSS);
 
   // solve for steady-state velocity
-  ierr = KSPSolve(_ksp_eta,_rhs,varSS["v"]);CHKERRQ(ierr);
+  ierr = solveKSP(_ksp_eta,_rhs,varSS["v"],"the steady-state momentum balance"); CHKERRQ(ierr);
   ierr = changeAnyIsnan(varSS["v"], "varSS[v]",_D->_vL);CHKERRQ(ierr);
 
   // update viscous strain rates

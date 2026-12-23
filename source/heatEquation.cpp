@@ -775,7 +775,7 @@ PetscErrorCode HeatEquation::computeInitialSteadyStateTemp()
 
   // solve for ambient temperature in the lithosphere
   double startTime = MPI_Wtime();
-  ierr = KSPSolve(_kspSS,rhs,Tamb_l);CHKERRQ(ierr);
+  ierr = solveKSP(_kspSS,rhs,Tamb_l,"the steady-state heat equation"); CHKERRQ(ierr);
   _linSolveTime += MPI_Wtime() - startTime;
   _linSolveCount++;
 
@@ -1389,7 +1389,7 @@ PetscErrorCode HeatEquation::be_transient(const PetscScalar time,const Vec slipV
 
   // solve for temperature and record run time required
   double startTime = MPI_Wtime();
-  KSPSolve(_kspTrans,rhs,_dT);
+  ierr = solveKSP(_kspTrans,rhs,_dT,"the heat equation"); CHKERRQ(ierr);
   _linSolveTime += MPI_Wtime() - startTime;
   _linSolveCount++;
   VecDestroy(&rhs);
@@ -1470,7 +1470,7 @@ PetscErrorCode HeatEquation::be_steadyState(const PetscScalar time,const Vec sli
   // solve for dT and record run time required
   VecWAXPY(_dT,-1.0,_Tamb,Tn); // dT = Tn - Tamb
   double startTime = MPI_Wtime();
-  KSPSolve(_kspSS,rhs,_dT);
+  ierr = solveKSP(_kspSS,rhs,_dT,"the steady-state heat equation"); CHKERRQ(ierr);
   _linSolveTime += MPI_Wtime() - startTime;
   _linSolveCount++;
   VecDestroy(&rhs);
@@ -1538,7 +1538,7 @@ PetscErrorCode HeatEquation::be_steadyStateMMS(const PetscScalar time,const Vec 
   // solve for temperature and record run time required
   double startTime = MPI_Wtime();
   //~ VecCopy(To,_dT); // plausible guess
-  KSPSolve(_ksp,rhs,_dT);
+  ierr = solveKSP(_ksp,rhs,_dT,"the heat equation"); CHKERRQ(ierr);
   _linSolveTime += MPI_Wtime() - startTime;
   _linSolveCount++;
   VecCopy(_dT,T);
@@ -1633,7 +1633,7 @@ PetscErrorCode HeatEquation::computeSteadyStateTemp(const PetscScalar time,const
 
   // solve for temperature and record run time required
   double startTime = MPI_Wtime();
-  KSPSolve(_kspSS,rhs,_dT);
+  ierr = solveKSP(_kspSS,rhs,_dT,"the steady-state heat equation"); CHKERRQ(ierr);
   _linSolveTime += MPI_Wtime() - startTime;
   _linSolveCount++;
   VecDestroy(&rhs);
