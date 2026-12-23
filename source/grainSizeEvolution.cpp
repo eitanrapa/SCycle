@@ -635,10 +635,6 @@ PetscErrorCode GrainSizeEvolution::computeSteadyStateGrainSize(const Vec& sdev, 
     PetscPrintf(PETSC_COMM_WORLD,"Starting %s in %s\n",funcName.c_str(),FILENAME);
   #endif
 
-  if (_grainSizeEvTypeSS=="constant") {
-    return ierr;
-  }
-
   PetscInt Ii,Istart,Iend;
   VecGetOwnershipRange(_d,&Istart,&Iend);
   const PetscScalar *s;

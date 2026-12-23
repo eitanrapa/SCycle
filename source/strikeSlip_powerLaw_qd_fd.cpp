@@ -2579,7 +2579,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::solveSSGrainSize(const PetscInt Jj)
   if (_grainDist->_grainSizeEvTypeSS == "piezometer") {
     _grainDist->computeGrainSizeFromPiez(sdev, dgVdev, _varSS["Temp"]);
   }
-  else {
+  else if (_grainDist->_grainSizeEvTypeSS != "constant") {
     _grainDist->computeSteadyStateGrainSize(sdev, dgVdev, _varSS["Temp"]);
   }
 
