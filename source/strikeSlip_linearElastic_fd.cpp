@@ -471,6 +471,7 @@ PetscErrorCode StrikeSlip_LinearElastic_fd::d_dt(const PetscScalar time, const P
   ierr = VecScatterEnd(*_body2fault, sxy, _fault->_tauP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
   VecAXPY(_fault->_tauP, 1.0, _fault->_prestress);
   VecCopy(_fault->_tauP,_fault->_tauQSP); // keep quasi-static shear stress updated as well
+  ierr = _material->setSurfDisp(); CHKERRQ(ierr);
 
   #if VERBOSE > 1
      PetscPrintf(PETSC_COMM_WORLD,"Ending %s in %s\n",funcName.c_str(),FILENAME);
