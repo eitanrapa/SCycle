@@ -225,9 +225,9 @@ PetscErrorCode DislocationCreep::loadCheckpoint(PetscViewer &viewer)
 
   // write context variables
   ierr = PetscViewerHDF5PushGroup(viewer, groupName.c_str());           CHKERRQ(ierr);
-  ierr = VecLoad(_A, viewer);                                           CHKERRQ(ierr);
-  ierr = VecLoad(_QR, viewer);                                          CHKERRQ(ierr);
-  ierr = VecLoad(_n, viewer);                                           CHKERRQ(ierr);
+  ierr = loadKept(_A, viewer, "disl" + _prefix + "_AVals", _inputDir + "disl" + _prefix + "_A"); CHKERRQ(ierr);
+  ierr = loadKept(_QR, viewer, "disl" + _prefix + "_QRVals", _inputDir + "disl" + _prefix + "_QR"); CHKERRQ(ierr);
+  ierr = loadKept(_n, viewer, "disl" + _prefix + "_nVals", _inputDir + "disl" + _prefix + "_n"); CHKERRQ(ierr);
   ierr = PetscViewerHDF5PopGroup(viewer);                               CHKERRQ(ierr);
 
   #if VERBOSE > 1

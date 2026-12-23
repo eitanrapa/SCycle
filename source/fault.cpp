@@ -1417,16 +1417,17 @@ PetscErrorCode Fault_qd::loadCheckpoint()
   ierr = PetscViewerHDF5PushGroup(viewer, group("_qd").c_str());                 CHKERRQ(ierr);
 
   ierr = VecLoad(_z, viewer);                                           CHKERRQ(ierr);
-  ierr = VecLoad(_a, viewer);                                           CHKERRQ(ierr);
-  ierr = VecLoad(_b, viewer);                                           CHKERRQ(ierr);
-  ierr = VecLoad(_Dc, viewer);                                          CHKERRQ(ierr);
-  ierr = VecLoad(_cohesion, viewer);                                    CHKERRQ(ierr);
+  ierr = loadKept(_a, viewer, _prefix + "aVals", _D->_inputDir + _name + "_a"); CHKERRQ(ierr);
+  ierr = loadKept(_b, viewer, _prefix + "bVals", _D->_inputDir + _name + "_b"); CHKERRQ(ierr);
+  ierr = loadKept(_Dc, viewer, _prefix + "DcVals", _D->_inputDir + _name + "_Dc"); CHKERRQ(ierr);
+  if (cohesionEvolves()) { ierr = VecLoad(_cohesion, viewer); CHKERRQ(ierr); }
+  else { ierr = loadKept(_cohesion, viewer, _prefix + "cohesionVals", ""); CHKERRQ(ierr); }
   if (_cohesionReseal) { ierr = VecLoad(_cohesionMax, viewer);            CHKERRQ(ierr); }
-  ierr = VecLoad(_locked, viewer);                                      CHKERRQ(ierr);
+  ierr = loadKept(_locked, viewer, _prefix + "lockedVals", ""); CHKERRQ(ierr);
   ierr = VecLoad(_prestress, viewer);                                   CHKERRQ(ierr);
   ierr = VecLoad(_slip0, viewer);                                       CHKERRQ(ierr);
   ierr = VecLoad(_sNEff, viewer);                                       CHKERRQ(ierr);
-  ierr = VecLoad(_sN, viewer);                                          CHKERRQ(ierr);
+  ierr = loadKept(_sN, viewer, _prefix + "sNVals", _D->_inputDir + _prefix + "sNEff"); CHKERRQ(ierr);
 
   if (_stateLaw == "flashHeating") {
     ierr = VecLoad(_k, viewer);                                        CHKERRQ(ierr);

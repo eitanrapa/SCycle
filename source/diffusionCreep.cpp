@@ -204,10 +204,10 @@ PetscErrorCode DiffusionCreep::loadCheckpoint(PetscViewer &viewer)
 
   // write context variables
   ierr = PetscViewerHDF5PushGroup(viewer, "/momBal/diffusionCreep");    CHKERRQ(ierr);
-  ierr = VecLoad(_A, viewer);                                           CHKERRQ(ierr);
-  ierr = VecLoad(_QR, viewer);                                          CHKERRQ(ierr);
-  ierr = VecLoad(_n, viewer);                                           CHKERRQ(ierr);
-  ierr = VecLoad(_m, viewer);                                           CHKERRQ(ierr);
+  ierr = loadKept(_A, viewer, string("diff_AVals"), _inputDir + string("diff_A")); CHKERRQ(ierr);
+  ierr = loadKept(_QR, viewer, string("diff_QRVals"), _inputDir + string("diff_QR")); CHKERRQ(ierr);
+  ierr = loadKept(_n, viewer, string("diff_nVals"), _inputDir + string("diff_n")); CHKERRQ(ierr);
+  ierr = loadKept(_m, viewer, string("diff_mVals"), _inputDir + string("diff_m")); CHKERRQ(ierr);
   ierr = PetscViewerHDF5PopGroup(viewer);                               CHKERRQ(ierr);
 
   #if VERBOSE > 1

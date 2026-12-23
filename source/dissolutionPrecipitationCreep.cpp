@@ -212,11 +212,11 @@ PetscErrorCode DissolutionPrecipitationCreep::loadCheckpoint(PetscViewer &viewer
 
   // write context variables
   ierr = PetscViewerHDF5PushGroup(viewer, "/momBal/dissolutionPrecipitationCreep");  CHKERRQ(ierr);
-  ierr = VecLoad(_B, viewer);                                           CHKERRQ(ierr);
-  ierr = VecLoad(_D, viewer);                                           CHKERRQ(ierr);
-  ierr = VecLoad(_c, viewer);                                           CHKERRQ(ierr);
-  ierr = VecLoad(_Vs, viewer);                                          CHKERRQ(ierr);
-  ierr = VecLoad(_m, viewer);                                           CHKERRQ(ierr);
+  ierr = loadKept(_B, viewer, string("dp_BVals"), _inputDir + string("dp_B")); CHKERRQ(ierr);
+  ierr = loadKept(_D, viewer, string("dp_DVals"), _inputDir + string("dp_D")); CHKERRQ(ierr);
+  ierr = loadKept(_c, viewer, string("dp_cVals"), _inputDir + string("dp_c")); CHKERRQ(ierr);
+  ierr = loadKept(_Vs, viewer, string("dp_VsVals"), _inputDir + string("dp_Vs")); CHKERRQ(ierr);
+  ierr = loadKept(_m, viewer, string("dp_mVals"), _inputDir + string("dp_m")); CHKERRQ(ierr);
   ierr = PetscViewerHDF5PopGroup(viewer);                               CHKERRQ(ierr);
 
   #if VERBOSE > 1
