@@ -420,13 +420,13 @@ PetscErrorCode Fault::setFields(Domain& D)
   if (_stateVals.size() > 0) { ierr = setVec(_psi,_z,_stateVals,_stateDepths); CHKERRQ(ierr); }
   else { ierr = VecSet(_psi,_f0);CHKERRQ(ierr); }
 
-  { // impose floor and ceiling on effective normal stress
+  VecCopy(_sN,_sNEff);
+  { // impose floor and ceiling on effective normal stress (sN is the total stress: setSNEff takes the pore pressure from it)
     Vec temp; VecDuplicate(_sN,&temp);
-    VecSet(temp,_sigmaN_cap); VecPointwiseMin(_sN,_sN,temp);
-    VecSet(temp,_sigmaN_floor); VecPointwiseMax(_sN,_sN,temp);
+    VecSet(temp,_sigmaN_cap); VecPointwiseMin(_sNEff,_sNEff,temp);
+    VecSet(temp,_sigmaN_floor); VecPointwiseMax(_sNEff,_sNEff,temp);
     VecDestroy(&temp);
   }
-  VecCopy(_sN,_sNEff);
 
 
   #if VERBOSE > 1
