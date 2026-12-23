@@ -322,6 +322,7 @@ PetscErrorCode ierr = 0;
 
   if (N == 1) {
     H.eye();
+    Hinv.eye(); // left at 0, D2 u vanished in the fully dynamic step of a spring slider
     return ierr;
   }
 

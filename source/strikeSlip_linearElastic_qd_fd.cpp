@@ -261,12 +261,6 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::checkInput()
     CHKERRQ(ierr);
   #endif
 
-  // The fully dynamic phase diverges on 1D grids (Nz = 1): the slip rate grows without bound
-  // after the switch (seen in the original code too); 2D grids work.
-  if (_D->_Nz == 1) {
-    PetscPrintf(PETSC_COMM_WORLD,"Error: momentumBalanceType = quasidynamic_and_dynamic needs Nz > 1; the fully dynamic phase is not supported on 1D grids.\n");
-    assert(_D->_Nz > 1);
-  }
   assert(_guessSteadyStateICs == 0 || _guessSteadyStateICs == 1);
 
   assert(_thermalCoupling.compare("coupled")==0 ||
