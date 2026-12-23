@@ -2282,6 +2282,7 @@ double startTime = MPI_Wtime();
     ierr = PetscViewerHDF5PushGroup(viewer, "/momBal/dissolutionPrecipitationCreep");CHKERRQ(ierr);
     ierr = VecView(_dp->_invEffVisc,viewer);                          CHKERRQ(ierr);
     if (_dgVdev_dp != NULL) { ierr = VecView(_dgVdev_dp,viewer); CHKERRQ(ierr); } // phase segregation
+    if (_wDiffCreep.compare("yes")!=0) { ierr = VecView(_grainSize,viewer); CHKERRQ(ierr); } // else saved with diffusion creep
     ierr = PetscViewerHDF5PopGroup(viewer);                             CHKERRQ(ierr);
   }
   if (_wDislCreep.compare("yes")==0) {
@@ -2369,6 +2370,12 @@ double startTime = MPI_Wtime();
     ierr = PetscViewerHDF5PushGroup(viewer, "/momBal/dissolutionPrecipitationCreep");CHKERRQ(ierr);
     ierr = VecLoad(_dp->_invEffVisc,viewer);                          CHKERRQ(ierr);
     if (_dgVdev_dp != NULL) { ierr = VecLoad(_dgVdev_dp,viewer); CHKERRQ(ierr); } // phase segregation
+    if (_wDiffCreep.compare("yes")!=0) {
+      PetscBool saved = PETSC_FALSE;
+      ierr = PetscViewerHDF5HasDataset(viewer,"grainSize",&saved); CHKERRQ(ierr);
+      if (saved) { ierr = VecLoad(_grainSize,viewer); CHKERRQ(ierr); }
+      else { PetscPrintf(PETSC_COMM_WORLD,"Note: this checkpoint has no grain size for pressure solution; it is taken from the input again.\n"); }
+    }
     ierr = PetscViewerHDF5PopGroup(viewer);                             CHKERRQ(ierr);
   }
   if (_wDislCreep.compare("yes")==0) {
