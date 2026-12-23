@@ -35,6 +35,8 @@ public:
   PetscErrorCode writeContextExtra(PetscViewer& ascii, PetscViewer& viewer);
   PetscErrorCode clamp();
   PetscErrorCode initialDefault(Vec& state); // S_ref
+  PetscErrorCode writeCheckpoint(PetscViewer& viewer); // with S_ref, which hard_eRef takes from the initial temperature
+  PetscErrorCode loadCheckpoint();
   PetscScalar tauR(const PetscScalar T) const { return _tauR0*exp(_QR*(1.0/T - 1.0/_TRef)); }
 };
 

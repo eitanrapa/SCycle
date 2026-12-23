@@ -96,8 +96,8 @@ public:
   PetscErrorCode addErrorControl(std::vector<std::string>& errInds, std::vector<double>& scale) const;
   PetscErrorCode writeContext(PetscViewer& viewer);
   PetscErrorCode writeStep(PetscViewer& viewer);
-  PetscErrorCode writeCheckpoint(PetscViewer& viewer);
-  PetscErrorCode loadCheckpoint();
+  virtual PetscErrorCode writeCheckpoint(PetscViewer& viewer);
+  virtual PetscErrorCode loadCheckpoint();
 
 protected:
   // the common keys; the derived class's parser calls this first

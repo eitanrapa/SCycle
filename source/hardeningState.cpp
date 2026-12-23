@@ -145,6 +145,35 @@ PetscErrorCode HardeningState::computeMaxTimeStep(const BulkInputs& in, PetscSca
 PetscErrorCode HardeningState::initialDefault(Vec& state) { return VecCopy(_SRefVec,state); }
 
 
+PetscErrorCode HardeningState::writeCheckpoint(PetscViewer& viewer)
+{
+  PetscErrorCode ierr = BulkStateField::writeCheckpoint(viewer); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5PushGroup(viewer,"/hard"); CHKERRQ(ierr);
+  ierr = VecView(_SRefVec,viewer); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5PopGroup(viewer); CHKERRQ(ierr);
+  return ierr;
+}
+
+
+// With hard_eRef, S_ref belongs to the temperature the run started from. A restart has the current one, so it takes
+// S_ref from the checkpoint; computed again, it would change the calibrated flow law at every restart.
+PetscErrorCode HardeningState::loadCheckpoint()
+{
+  PetscErrorCode ierr = BulkStateField::loadCheckpoint(); CHKERRQ(ierr);
+  if (_SRef >= 0) { return ierr; }
+  PetscViewer viewer;
+  PetscBool saved = PETSC_FALSE;
+  ierr = PetscViewerHDF5Open(PETSC_COMM_WORLD,(_outputDir + "checkpoint.h5").c_str(),FILE_MODE_READ,&viewer); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5PushGroup(viewer,"/hard"); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5HasDataset(viewer,"SRef",&saved); CHKERRQ(ierr);
+  if (saved) { ierr = VecLoad(_SRefVec,viewer); CHKERRQ(ierr); }
+  else { PetscPrintf(PETSC_COMM_WORLD,"Note: this checkpoint has no reference state of hardening; hard_eRef takes it from the current temperature.\n"); }
+  ierr = PetscViewerHDF5PopGroup(viewer); CHKERRQ(ierr);
+  ierr = PetscViewerDestroy(&viewer); CHKERRQ(ierr);
+  return ierr;
+}
+
+
 PetscErrorCode HardeningState::clamp()
 {
   PetscErrorCode ierr = 0;
