@@ -65,12 +65,9 @@ StrikeSlip_PowerLaw_qd_fd::StrikeSlip_PowerLaw_qd_fd(Domain&D)
   }
 
   // initiate momentum balance equation
-  if (_D->_restartFromChkpt && _inDynamic) {
-    _material = new PowerLaw(D,_mat_fd_bcRType,_mat_fd_bcTType,_mat_fd_bcLType,_mat_fd_bcBType);
-  }
-  else {
-    _material = new PowerLaw(D,_mat_qd_bcRType,_mat_qd_bcTType,_mat_qd_bcLType,_mat_qd_bcBType);
-  }
+  // with the quasi-dynamic conditions also when a restart begins in a dynamic phase: integrate_fd changes those of A, while
+  // the viscous source and the strain rates (which a dynamic phase holds fixed) are needed for the quasi-dynamic ones only
+  _material = new PowerLaw(D,_mat_qd_bcRType,_mat_qd_bcTType,_mat_qd_bcLType,_mat_qd_bcBType);
 
   _he = new HeatEquation(D); // heat equation
   if (_thermalCoupling == "coupled") { VecCopy(_he->_T,_material->_T); }
