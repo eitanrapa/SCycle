@@ -2000,7 +2000,8 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::solveSStau(const PetscInt Jj)
 
   // ensure varEx and varIm contain updated versions of all fields
   _material->initiateIntegrand(_initTime,_varEx);
-  _fault->initiateIntegrand(_initTime,_varEx);
+  _fault->initiateIntegrand(_initTime,_varEx,&_varIm);
+  for (size_t i = 0; i < _bulkStates.size(); i++) { ierr = _bulkStates[i]->initiateIntegrand(_initTime,_varEx); CHKERRQ(ierr); }
   if (_evolveTemperature == 1) { _he->initiateIntegrand(_initTime,_varEx,_varIm); }
   if (_evolveGrainSize == 1) { _grainDist->initiateIntegrand(_initTime,_varEx,_varIm); }
   if (_hydraulicCoupling != "no") { _p->initiateIntegrand(_initTime,_varEx,_varIm); }
