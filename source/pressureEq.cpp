@@ -2311,6 +2311,7 @@ PetscErrorCode PressureEq::writeStep(PetscViewer& viewer)
   ierr = VecView(_k_p, viewer);                                         CHKERRQ(ierr);
   ierr = VecView(_n_p, viewer);                                         CHKERRQ(ierr);
   ierr = VecView(_beta_p, viewer);                                      CHKERRQ(ierr);
+  if (_permSlipDependent == "yes" && _permPressureDependent != "yes") { ierr = VecCopy(_k_p, _k_slip); CHKERRQ(ierr); } // then the same
   ierr = VecView(_k_slip, viewer);                                      CHKERRQ(ierr);
   ierr = VecView(_k_press, viewer);                                     CHKERRQ(ierr);
   ierr = VecView(_eta_p, viewer);                                       CHKERRQ(ierr);
