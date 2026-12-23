@@ -529,6 +529,7 @@ PetscErrorCode loadVectorFromInputFile(const string& str,vector<double>& vec)
     ierr = PetscPrintf(PETSC_COMM_WORLD,"Starting loadVectorFromInputFile in genFuncs.cpp.\n");CHKERRQ(ierr);
   #endif
 
+  vec.clear(); // a key given twice: the last one counts, as for single values
   vector<string> tokens;
   splitInputFileList(str,tokens);
   for (size_t i = 0; i < tokens.size(); i++) { vec.push_back(atof(tokens[i].c_str())); }
@@ -547,6 +548,7 @@ PetscErrorCode loadVectorFromInputFile(const string& str,vector<int>& vec)
     ierr = PetscPrintf(PETSC_COMM_WORLD,"Starting loadVectorFromInputFile in genFuncs.cpp.\n");CHKERRQ(ierr);
   #endif
 
+  vec.clear(); // a key given twice: the last one counts, as for single values
   vector<string> tokens;
   splitInputFileList(str,tokens);
   for (size_t i = 0; i < tokens.size(); i++) { vec.push_back(atoi(tokens[i].c_str())); }
@@ -565,6 +567,7 @@ PetscErrorCode loadVectorFromInputFile(const string& str,vector<string>& vec)
     ierr = PetscPrintf(PETSC_COMM_WORLD,"Starting loadVectorFromInputFile in genFuncs.cpp.\n");CHKERRQ(ierr);
   #endif
 
+  vec.clear();
   splitInputFileList(str,vec);
 
   #if VERBOSE > 1
