@@ -2072,7 +2072,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::solveSSViscoelasticProblem(const PetscInt
 
   // set up rhs vector containing boundary condition data
   VecCopy(_varSS["tau"],_material->_bcL);
-  VecSet(_material->_bcR,_vL/2.);
+  VecSet(_material->_bcR,_vL/_faultTypeScale); // the plate moves at vL/2 from a fault mirrored at y = 0, at vL from a rigid wall
   string  _mat_bcTType_SS = "Neumann";
   VecSet(_material->_bcT,0.);
   VecSet(_material->_bcB,0.);
