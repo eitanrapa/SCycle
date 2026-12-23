@@ -49,6 +49,7 @@ Domain::Domain(const char *file)
   else if (_restartFromChkptSS) { loadCheckpointSS(); }
   if (!_restartFromChkpt && !_restartFromChkptSS) { setFields(); }
   setScatters();
+  { PetscErrorCode ierr = checkGrid(); CHKERRABORT(PETSC_COMM_WORLD,ierr); }
 
   #if VERBOSE > 1
     PetscPrintf(PETSC_COMM_WORLD,"Ending %s in %s\n",funcName.c_str(),FILENAME);
@@ -535,6 +536,45 @@ PetscErrorCode Domain::setFields()
   #endif
   return ierr;
 }
+
+// y and z of the grid, from the files y and z of inputDir in particular: they must grow from 0 to Ly and Lz, and be evenly
+// spaced for the constant-spacing operators, which only know Ly and Lz
+PetscErrorCode Domain::checkGrid()
+{
+  PetscErrorCode ierr = 0;
+  for (int k = 0; k < 2; k++) {
+    const Vec& line = (k == 0) ? _z0 : _y0;               // y along the top boundary, z along the left one
+    const PetscInt n = (k == 0) ? _Ny : _Nz;
+    const PetscScalar L = (k == 0) ? _Ly : _Lz;
+    const char *name = (k == 0) ? "y" : "z";
+    if (n == 1) { continue; }
+    VecScatter toAll; Vec all;
+    ierr = VecScatterCreateToAll(line,&toAll,&all); CHKERRQ(ierr);
+    ierr = VecScatterBegin(toAll,line,all,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    ierr = VecScatterEnd(toAll,line,all,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    const PetscScalar *x;
+    ierr = VecGetArrayRead(all,&x); CHKERRQ(ierr);
+    bool grows = true, even = true;
+    for (PetscInt i = 0; i < n - 1; i++) {
+      if (!(x[i+1] > x[i])) { grows = false; }
+      if (fabs((x[i+1] - x[i])*(n - 1.0)/L - 1.0) > 1e-6) { even = false; }
+    }
+    const bool spans = (fabs(x[0]) <= 1e-6*L && fabs(x[n-1] - L) <= 1e-6*L);
+    if (!grows || !spans) {
+      PetscPrintf(PETSC_COMM_WORLD,"Error: the grid's %s must grow from 0 to L%s = %g km; it runs from %g to %g km%s.\n",name,name,L,x[0],x[n-1],grows ? "" : " and does not always grow");
+      assert(0);
+    }
+    if (!even && _gridSpacingType == "constantGridSpacing") {
+      PetscPrintf(PETSC_COMM_WORLD,"Error: gridSpacingType = constantGridSpacing needs even spacing, and this grid's %s is stretched (a file %s in inputDir, or bCoordTrans > 0).\n",name,name);
+      assert(0);
+    }
+    ierr = VecRestoreArrayRead(all,&x); CHKERRQ(ierr);
+    ierr = VecScatterDestroy(&toAll); CHKERRQ(ierr);
+    ierr = VecDestroy(&all); CHKERRQ(ierr);
+  }
+  return ierr;
+}
+
 
 PetscErrorCode Domain::loadCheckpoint()
 {

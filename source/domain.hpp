@@ -95,6 +95,7 @@ private:
   PetscErrorCode checkInput();
   PetscErrorCode allocateFields();
   PetscErrorCode setFields();
+  PetscErrorCode checkGrid(); // y and z grow from 0 to Ly and Lz, evenly for the constant-spacing operators
   PetscErrorCode loadCheckpoint();
   PetscErrorCode loadCheckpointSS();
   PetscErrorCode setScatters(); // generate scatters to move indices of one vector to a differently sized vector (e.g. displacement -> slip)
