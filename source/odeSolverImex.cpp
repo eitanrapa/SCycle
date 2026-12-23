@@ -24,8 +24,7 @@ OdeSolverImex::OdeSolverImex(PetscInt maxNumSteps,PetscReal finalT,PetscReal del
 // if starting with a nonzero initial step count
 PetscErrorCode OdeSolverImex::setInitialStepCount(const PetscReal stepCount)
 {
-  _stepCount = stepCount;
-  _maxNumSteps = stepCount + _maxNumSteps;
+  _stepCount = stepCount; // maxNumSteps stays the limit of the count, as in OdeSolver
   return 0;
 }
 

@@ -708,7 +708,7 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::integrate()
 
   // for all cycles after 1st cycle
   int maxPhaseCount = _maxNumCycles * 2;
-  while (_phaseCount < maxPhaseCount && _stepCount <= _maxStepCount && _currTime <= _maxTime && stopSignal() == 0) {
+  while (_phaseCount < maxPhaseCount && _stepCount < _maxStepCount && _currTime < _maxTime && stopSignal() == 0) {
     if(_inDynamic) {
       double startTime_qd = MPI_Wtime();
       _allowed = false;
@@ -1126,10 +1126,10 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::integrate_singleQDTimeStep()
     quadEx = new RK43(_stepCount+1,_maxTime,_deltaT_fd,_timeControlType); // one step after setInitialStepCount(_stepCount)
   }
   else if (_timeIntegrator.compare("RK32_WBE")==0) {
-    quadImex = new RK32_WBE(1,_maxTime,_deltaT_fd,_timeControlType);
+    quadImex = new RK32_WBE(_stepCount+1,_maxTime,_deltaT_fd,_timeControlType);
   }
   else if (_timeIntegrator.compare("RK43_WBE")==0) {
-    quadImex = new RK43_WBE(1,_maxTime,_deltaT_fd,_timeControlType);
+    quadImex = new RK43_WBE(_stepCount+1,_maxTime,_deltaT_fd,_timeControlType);
   }
   else {
     PetscPrintf(PETSC_COMM_WORLD,"ERROR: timeIntegrator type not understood\n");
