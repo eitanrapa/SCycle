@@ -1576,6 +1576,7 @@ PetscErrorCode PressureEq::dp_dt(const PetscScalar time, const map<string, Vec> 
   VecPointwiseDivide(p_t, p_t, _rho_f);
   VecPointwiseDivide(p_t, p_t, _n_p);
   VecPointwiseDivide(p_t, p_t, _beta_p);
+  VecCopy(p_t, _p_t);                                        // for output
   if (_permPressureDependent.compare("yes") == 0 && _permSlipDependent.compare("yes") == 0) { VecCopy(_k_slip, _k_p); } // the evolving one again
 
   VecDestroy(&rhog);
@@ -1925,6 +1926,10 @@ PetscErrorCode PressureEq::be(const PetscScalar time, const map<string, Vec> &va
   }
 
   VecCopy(_p, varIm[_pKey]);
+  if (dt > 0) { // the mean rate over the step, for output
+    VecWAXPY(_p_t, -1.0, varImo.find(_pKey)->second, _p);
+    VecScale(_p_t, 1.0/dt);
+  }
   if (_permPressureDependent.compare("yes") == 0 && _permSlipDependent.compare("yes") == 0) {
     VecCopy(_k_slip, _k_p); // combine slip dependent and pressure dependent
   }
