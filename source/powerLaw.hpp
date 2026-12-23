@@ -94,6 +94,7 @@ class PowerLaw
     std::string           _linSolverSS,_linSolverTrans;
     std::string           _bcRType,_bcTType,_bcLType,_bcBType; // BC options: Neumann, Dirichlet
     Vec                   _rhs,_bcR,_bcT,_bcL,_bcB,_bcRShift,_bcTShift;
+    Vec                   _penaltyY = NULL; // of the Dirichlet condition at y = 0, on the boundary (boundaryTraction)
     KSP                   _ksp;
     PC                    _pc;
     PetscScalar           _kspTol;
@@ -106,14 +107,15 @@ class PowerLaw
     // few cells it grows with the strain into a back-stress of tens to hundreds of MPa. With _relaxRemainder = 1
     // R acts on the elastic strain, u's differences less those of gV: its force on u goes into B and C, and its
     // conjugate stress into sxy and sxz, so creep dissipates all of the elastic energy.
-    // An interior fault's friction reads the traction that does work on its slip in this energy (fluxTraction), so
-    // the energy can only fall between loading and dissipation. A boundary fault reads mu (D_y u - gVxy) at y = 0,
-    // which is not that traction: with R relaxed its slip rate alternates from node to node after some 5000 yr of
-    // creep and the run breaks down. So the default (relaxRemainder = -1) is 1 with interior faults and 0 without,
-    // where 1 is refused.
+    // This needs friction to read the traction that does work on the slip in this energy (fluxTraction for an interior
+    // fault, boundaryTraction for a boundary fault), so that the energy only falls between loading and dissipation: with
+    // mu (D_y u - gVxy) at y = 0 instead, the slip rate alternated from node to node after 5000 yr of creep.
+    // The default (relaxRemainder = -1) is 1 with interior faults and 0 with a boundary fault, whose models then keep
+    // the operators of the original code.
     int                   _relaxRemainder;
     Mat                   _RgY,_QY,_RgZ,_QZ; // sbp_remainderStrain along y and z
     Vec                   _invHJ;            // 1/(H times the Jacobian)
+    Vec                   _sxyD;             // mu (D_y u - gVxy) alone, the stress at a boundary fault
     PetscErrorCode        addRemainderStress();
 
     // for steady-state computations
@@ -170,6 +172,12 @@ class PowerLaw
     PetscErrorCode computeViscousStrainRateSAT(Vec &u, Vec &gL, Vec &gR, Vec &out);
     PetscErrorCode computeTotalStrains();
     PetscErrorCode setInteriorFaults(const std::vector<InteriorFaultLift*>& lifts); // NULL entries are skipped
+    // The traction (MPa) that the momentum balance puts on a boundary fault at y = 0, with fields and _bcL up to date:
+    // mu (D_y u - gVxy) there plus the penalty with which the condition u = _bcL holds the boundary. It is the traction
+    // that does work on the slip in the discrete elastic energy. Without the penalty the two sides of the fault
+    // feel different forces, which creeping rock never evens out: where slip ends within a few cells the slip rate
+    // comes to alternate from node to node.
+    PetscErrorCode boundaryTraction(const VecScatter& body2L, Vec& tau);
     PetscErrorCode updateHardening(const Vec& H); // strain hardening: dislocation creep at a given stress / H^n
     PetscErrorCode applyHardening(Vec& invEffVisc, const Vec& n, const bool atGivenStress);
     PetscErrorCode updateWetDist(const Vec& chi, const PetscScalar chiC, const std::string& mix); // WaterState

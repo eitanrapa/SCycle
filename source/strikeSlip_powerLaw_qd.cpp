@@ -1338,8 +1338,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::d_dt(const PetscScalar time,const map<str
   for (size_t i = 0; i < _faults.size(); i++) {
     Fault_qd *f = _faults[i];
     if (_lifts[i] == NULL) {
-      ierr = VecScatterBegin(*f->_body2fault, _material->_sxy, f->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
-      ierr = VecScatterEnd(*f->_body2fault, _material->_sxy, f->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
+      ierr = _material->boundaryTraction(*f->_body2fault,f->_tauQSP); CHKERRQ(ierr);
     }
     else { ierr = _lifts[i]->fluxTraction(_material->_u,_material->_gVxy,A,_material->_B,_material->_mu,f->_tauQSP); CHKERRQ(ierr); }
   }
@@ -1448,8 +1447,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::d_dt(const PetscScalar time,const map<str
   for (size_t i = 0; i < _faults.size(); i++) {
     Fault_qd *f = _faults[i];
     if (_lifts[i] == NULL) {
-      ierr = VecScatterBegin(*f->_body2fault, _material->_sxy, f->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
-      ierr = VecScatterEnd(*f->_body2fault, _material->_sxy, f->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
+      ierr = _material->boundaryTraction(*f->_body2fault,f->_tauQSP); CHKERRQ(ierr);
     }
     else { ierr = _lifts[i]->fluxTraction(_material->_u,_material->_gVxy,A,_material->_B,_material->_mu,f->_tauQSP); CHKERRQ(ierr); }
     ierr = f->d_dt(time,varEx,dvarEx); CHKERRQ(ierr); // sets rates for slip and state

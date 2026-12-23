@@ -70,6 +70,8 @@ class SbpOps
     virtual PetscErrorCode getH(Mat &mat) = 0;
     virtual PetscErrorCode getDs(Mat &Dy,Mat &Dz) = 0;
     virtual PetscErrorCode getMus(Mat &mu,Mat &muqy,Mat &murz) = 0;
+    // stress per unit of (g - u) with which a Dirichlet condition u = g on the left or right boundary pulls on it (body field)
+    virtual PetscErrorCode getDirichletPenaltyY(Vec &penalty) = 0;
     virtual PetscErrorCode getEs(Mat& E0y_Iz,Mat& ENy_Iz,Mat& Iy_E0z,Mat& Iy_ENz) = 0;
     virtual PetscErrorCode getes(Mat& e0y_Iz,Mat& eNy_Iz,Mat& Iy_e0z,Mat& Iy_eNz) = 0;
     virtual PetscErrorCode getHs(Mat& Hy_Iz,Mat& Iy_Hz) = 0;

@@ -18,7 +18,7 @@ PowerLaw::PowerLaw(Domain& D,std::string bcRType,std::string bcTType,std::string
   _gTxy(NULL),_gVxy(NULL),_dgVxy(NULL),_gTxz(NULL),_gVxz(NULL),_dgVxz(NULL),_dgVdev(NULL),_dgVdev_disl(NULL),
   _linSolverSS("MUMPSCHOLESKY"),_linSolverTrans("MUMPSCHOLESKY"),_bcRType(bcRType),_bcTType(bcTType),_bcLType(bcLType),_bcBType(bcBType),
   _rhs(NULL),_bcR(NULL),_bcT(NULL),_bcL(NULL),_bcB(NULL),_bcRShift(NULL),_bcTShift(NULL),
-  _ksp(NULL),_pc(NULL),_kspTol(1e-10),_sbp(NULL),_B(NULL),_C(NULL),_relaxRemainder(-1),_RgY(NULL),_QY(NULL),_RgZ(NULL),_QZ(NULL),_invHJ(NULL),
+  _ksp(NULL),_pc(NULL),_kspTol(1e-10),_sbp(NULL),_B(NULL),_C(NULL),_relaxRemainder(-1),_RgY(NULL),_QY(NULL),_RgZ(NULL),_QZ(NULL),_invHJ(NULL),_sxyD(NULL),
   _sbp_eta(NULL),_ksp_eta(NULL),_pc_eta(NULL),
   _integrateTime(0),_writeTime(0),_linSolveTime(0),_factorTime(0),_startTime(MPI_Wtime()),_miscTime(0),_linSolveCount(0)
 {
@@ -122,7 +122,7 @@ PowerLaw::~PowerLaw()
   MatDestroy(&_B);
   MatDestroy(&_C);
   MatDestroy(&_RgY); MatDestroy(&_QY); MatDestroy(&_RgZ); MatDestroy(&_QZ);
-  VecDestroy(&_invHJ);
+  VecDestroy(&_invHJ); VecDestroy(&_sxyD); VecDestroy(&_penaltyY);
   delete _sbp; _sbp = NULL;
   delete _sbp_eta; _sbp_eta = NULL;
 
@@ -1506,11 +1506,6 @@ PetscErrorCode PowerLaw::setInteriorFaults(const std::vector<InteriorFaultLift*>
 {
   _lifts.clear();
   for (size_t i = 0; i < lifts.size(); i++) { if (lifts[i] != NULL) { _lifts.push_back(lifts[i]); } }
-  if (_relaxRemainder == 1 && _lifts.empty() && !_isMMS) {
-    PetscPrintf(PETSC_COMM_WORLD,"Error: relaxRemainder = 1 needs interior faults: with a boundary fault the slip rate comes to alternate from\n"
-      "       node to node after thousands of years of creep and the run breaks down.\n");
-    assert(0);
-  }
   if (_relaxRemainder == -1 && !_lifts.empty()) { // the default with interior faults: B and C again, with the remainder's part
     _relaxRemainder = 1;
     PetscErrorCode ierr = 0;
@@ -1567,6 +1562,8 @@ PetscErrorCode PowerLaw::addRemainderStress()
   ierr = VecDuplicate(_sxy,&a); CHKERRQ(ierr);
   ierr = VecDuplicate(_sxy,&b); CHKERRQ(ierr);
 
+  if (_sxyD == NULL) { ierr = VecDuplicate(_sxy,&_sxyD); CHKERRQ(ierr); }
+  ierr = VecCopy(_sxy,_sxyD); CHKERRQ(ierr);
   ierr = MatMultTranspose(_RgY,_u,a); CHKERRQ(ierr);
   for (size_t i = 0; i < _lifts.size(); i++) {
     ierr = MatMultTranspose(_RgY,_lifts[i]->_U,b); CHKERRQ(ierr);
@@ -1589,6 +1586,32 @@ PetscErrorCode PowerLaw::addRemainderStress()
   }
   ierr = VecDestroy(&a); CHKERRQ(ierr);
   ierr = VecDestroy(&b); CHKERRQ(ierr);
+  return ierr;
+}
+
+PetscErrorCode PowerLaw::boundaryTraction(const VecScatter& body2L, Vec& tau)
+{
+  PetscErrorCode ierr = 0;
+  const Vec& s = (_sxyD != NULL) ? _sxyD : _sxy;
+  ierr = VecScatterBegin(body2L,s,tau,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+  ierr = VecScatterEnd(body2L,s,tau,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+  if (_penaltyY == NULL) {
+    Vec p;
+    ierr = VecDuplicate(_mu,&p); CHKERRQ(ierr);
+    ierr = _sbp->getDirichletPenaltyY(p); CHKERRQ(ierr);
+    ierr = VecDuplicate(tau,&_penaltyY); CHKERRQ(ierr);
+    ierr = VecScatterBegin(body2L,p,_penaltyY,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    ierr = VecScatterEnd(body2L,p,_penaltyY,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+    ierr = VecDestroy(&p); CHKERRQ(ierr);
+  }
+  Vec gap;                                                   // u at the boundary less the displacement it is held to
+  ierr = VecDuplicate(tau,&gap); CHKERRQ(ierr);
+  ierr = VecScatterBegin(body2L,_u,gap,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+  ierr = VecScatterEnd(body2L,_u,gap,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+  ierr = VecAXPY(gap,-1.0,_bcL); CHKERRQ(ierr);
+  ierr = VecPointwiseMult(gap,gap,_penaltyY); CHKERRQ(ierr);
+  ierr = VecAXPY(tau,1.0,gap); CHKERRQ(ierr);
+  ierr = VecDestroy(&gap); CHKERRQ(ierr);
   return ierr;
 }
 

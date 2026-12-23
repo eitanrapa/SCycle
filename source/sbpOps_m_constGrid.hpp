@@ -126,6 +126,7 @@ class SbpOps_m_constGrid : public SbpOps
     PetscErrorCode getH(Mat &mat);
     PetscErrorCode getDs(Mat &Dy,Mat &Dz);
     PetscErrorCode getMus(Mat &mu,Mat &muqy,Mat &murz);
+    PetscErrorCode getDirichletPenaltyY(Vec &penalty);
     PetscErrorCode getEs(Mat& E0y_Iz,Mat& ENy_Iz,Mat& Iy_E0z,Mat& Iy_ENz);
     PetscErrorCode getes(Mat& e0y_Iz,Mat& eNy_Iz,Mat& Iy_e0z,Mat& Iy_eNz);
     PetscErrorCode getHs(Mat& Hy_Iz,Mat& Iy_Hz);

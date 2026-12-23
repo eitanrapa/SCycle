@@ -923,6 +923,13 @@ PetscErrorCode SbpOps_m_constGrid::getDs(Mat &Dy,Mat &Dz) { Dy = _Dy_Iz; Dz = _I
 
 // constant grids have no metric factors: all three are mu
 PetscErrorCode SbpOps_m_constGrid::getMus(Mat &mu,Mat &muqy,Mat &murz) { mu = _mu; muqy = _mu; murz = _mu; return 0; }
+PetscErrorCode SbpOps_m_constGrid::getDirichletPenaltyY(Vec &penalty)
+{
+  PetscErrorCode ierr = 0;
+  ierr = MatGetDiagonal(_mu,penalty); CHKERRQ(ierr);
+  ierr = VecScale(penalty,-_alphaDy); CHKERRQ(ierr);
+  return ierr;
+}
 
 PetscErrorCode SbpOps_m_constGrid::getEs(Mat& E0y_Iz,Mat& ENy_Iz,Mat& Iy_E0z,Mat& Iy_ENz)
 {

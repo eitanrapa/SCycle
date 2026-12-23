@@ -71,7 +71,6 @@ StrikeSlip_PowerLaw_qd_fd::StrikeSlip_PowerLaw_qd_fd(Domain&D)
   else {
     _material = new PowerLaw(D,_mat_qd_bcRType,_mat_qd_bcTType,_mat_qd_bcLType,_mat_qd_bcBType);
   }
-  _material->setInteriorFaults(vector<InteriorFaultLift*>()); // none: refuses what only they can use
 
   _he = new HeatEquation(D); // heat equation
   if (_thermalCoupling == "coupled") { VecCopy(_he->_T,_material->_T); }
@@ -1667,10 +1666,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::d_dt(const PetscScalar time,const map<
   }
 
   // update fields on fault from other classes
-  Vec sxy,sxz,sdev;
-  ierr = _material->getStresses(sxy,sxz,sdev);
-  ierr = VecScatterBegin(*_body2fault, sxy, _fault_qd->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
-  ierr = VecScatterEnd(*_body2fault, sxy, _fault_qd->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
+  ierr = _material->boundaryTraction(*_body2fault,_fault_qd->_tauQSP); CHKERRQ(ierr);
 
   if (_hydraulicCoupling == "coupled") { _fault_qd->setSNEff(_p->_p); }
 
@@ -1754,11 +1750,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::d_dt(const PetscScalar time,const map<
   ierr = solveMomentumBalance(time,varEx,dvarEx); CHKERRQ(ierr);
 
   // update shear stress on fault from momentum balance computation
-  Vec sxy,sxz,sdev;
-  ierr = _material->getStresses(sxy,sxz,sdev);
-  //~ ierr = _fault_qd->setTauQS(sxy); CHKERRQ(ierr); // new
-  ierr = VecScatterBegin(*_body2fault, sxy, _fault_qd->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
-  ierr = VecScatterEnd(*_body2fault, sxy, _fault_qd->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
+  ierr = _material->boundaryTraction(*_body2fault,_fault_qd->_tauQSP); CHKERRQ(ierr);
 
   // rates for fault
   if (_qd_bcLType == "symmFault" || _qd_bcLType=="rigidFault") {
@@ -1844,10 +1836,14 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::d_dt(const PetscScalar time, const Pet
   ierr = _material->computeStresses(); CHKERRQ(ierr);
   ierr = _material->computeViscosity(_material->_effViscCap); CHKERRQ(ierr);
 
-  // update fault shear stress and quasi-static shear stress
+  // update fault shear stress and quasi-static shear stress. The body's displacement at the fault is the fault's here, so
+  // the gap to slip/faultTypeScale stays what it was when the phase began, and with it the penalty in the traction
+  if (_qd_bcLType.compare("symmFault")==0 || _qd_bcLType.compare("rigidFault")==0) {
+    ierr = VecCopy(_fault_fd->_slip,_material->_bcL);CHKERRQ(ierr);
+    ierr = VecScale(_material->_bcL,1.0/_faultTypeScale);CHKERRQ(ierr);
+  }
+  ierr = _material->boundaryTraction(*_body2fault,_fault_fd->_tauQSP); CHKERRQ(ierr);
   Vec sxy,sxz,sdev; _material->getStresses(sxy,sxz,sdev);
-  ierr = VecScatterBegin(*_body2fault, sxy, _fault_fd->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
-  ierr = VecScatterEnd(*_body2fault, sxy, _fault_fd->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
   // update shear stress: tau = tauQS - eta_rad * slipVel
   VecPointwiseMult(_fault_fd->_tauP,_fault_qd->_eta_rad,_fault_fd->_slipVel);
   VecAYPX(_fault_fd->_tauP,-1.0,_fault_fd->_tauQSP); // tauP = -tauP + tauQSP = -eta_rad*slipVel + tauQSP
@@ -1925,10 +1921,13 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::d_dt(const PetscScalar time, const Pet
   ierr = _material->computeStresses(); CHKERRQ(ierr);
   ierr = _material->computeViscosity(_material->_effViscCap); CHKERRQ(ierr);
 
-  // update fault shear stress and quasi-static shear stress
-  Vec sxy,sxz,sdev; _material->getStresses(sxy,sxz,sdev);
-  ierr = VecScatterBegin(*_body2fault, sxy, _fault_fd->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
-  ierr = VecScatterEnd(*_body2fault, sxy, _fault_fd->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
+  // update fault shear stress and quasi-static shear stress. The body's displacement at the fault is the fault's here, so
+  // the gap to slip/faultTypeScale stays what it was when the phase began, and with it the penalty in the traction
+  if (_qd_bcLType.compare("symmFault")==0 || _qd_bcLType.compare("rigidFault")==0) {
+    ierr = VecCopy(_fault_fd->_slip,_material->_bcL);CHKERRQ(ierr);
+    ierr = VecScale(_material->_bcL,1.0/_faultTypeScale);CHKERRQ(ierr);
+  }
+  ierr = _material->boundaryTraction(*_body2fault,_fault_fd->_tauQSP); CHKERRQ(ierr);
   // update shear stress: tau = tauQS - eta_rad * slipVel
   VecPointwiseMult(_fault_fd->_tauP,_fault_qd->_eta_rad,_fault_fd->_slipVel);
   VecAYPX(_fault_fd->_tauP,-1.0,_fault_fd->_tauQSP); // tauP = -tauP + tauQSP = -eta_rad*slipVel + tauQSP
