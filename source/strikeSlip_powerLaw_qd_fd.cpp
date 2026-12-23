@@ -1848,9 +1848,11 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::d_dt(const PetscScalar time, const Pet
   }
   ierr = _material->boundaryTraction(*_body2fault,_fault_fd->_tauQSP); CHKERRQ(ierr);
   Vec sxy,sxz,sdev; _material->getStresses(sxy,sxz,sdev);
-  // update shear stress: tau = tauQS - eta_rad * slipVel
-  VecPointwiseMult(_fault_fd->_tauP,_fault_qd->_eta_rad,_fault_fd->_slipVel);
-  VecAYPX(_fault_fd->_tauP,-1.0,_fault_fd->_tauQSP); // tauP = -tauP + tauQSP = -eta_rad*slipVel + tauQSP
+  // sxy at the fault already contains the radiated waves: it is the stress tau that friction balances. tauQS = tau + eta V
+  // is the quasi-dynamic meaning of that field, so both go on smoothly over a switch
+  VecCopy(_fault_fd->_tauQSP,_fault_fd->_tauP);
+  VecPointwiseMult(_fault_fd->_tauQSP,_fault_qd->_eta_rad,_fault_fd->_slipVel);
+  VecAXPY(_fault_fd->_tauQSP,1.0,_fault_fd->_tauP);
 
   // update surface displacement
   ierr = _material->setSurfDisp(); CHKERRQ(ierr);
@@ -1932,9 +1934,11 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::d_dt(const PetscScalar time, const Pet
     ierr = VecScale(_material->_bcL,1.0/_faultTypeScale);CHKERRQ(ierr);
   }
   ierr = _material->boundaryTraction(*_body2fault,_fault_fd->_tauQSP); CHKERRQ(ierr);
-  // update shear stress: tau = tauQS - eta_rad * slipVel
-  VecPointwiseMult(_fault_fd->_tauP,_fault_qd->_eta_rad,_fault_fd->_slipVel);
-  VecAYPX(_fault_fd->_tauP,-1.0,_fault_fd->_tauQSP); // tauP = -tauP + tauQSP = -eta_rad*slipVel + tauQSP
+  // sxy at the fault already contains the radiated waves: it is the stress tau that friction balances. tauQS = tau + eta V
+  // is the quasi-dynamic meaning of that field, so both go on smoothly over a switch
+  VecCopy(_fault_fd->_tauQSP,_fault_fd->_tauP);
+  VecPointwiseMult(_fault_fd->_tauQSP,_fault_qd->_eta_rad,_fault_fd->_slipVel);
+  VecAXPY(_fault_fd->_tauQSP,1.0,_fault_fd->_tauP);
 
   // update surface displacement
   ierr = _material->setSurfDisp(); CHKERRQ(ierr);

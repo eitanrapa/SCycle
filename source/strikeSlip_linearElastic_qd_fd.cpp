@@ -2225,8 +2225,11 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::d_dt(const PetscScalar time, cons
   ierr = VecScatterBegin(*_body2fault, sxy, _fault_fd->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
   ierr = VecScatterEnd(*_body2fault, sxy, _fault_fd->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
   VecAXPY(_fault_fd->_tauQSP, 1.0, _fault_fd->_prestress);
-  VecPointwiseMult(_fault_fd->_tauP,_fault_qd->_eta_rad,_fault_fd->_slipVel);
-  VecAYPX(_fault_fd->_tauP,-1.0,_fault_fd->_tauQSP); // tauP = -tauP + tauQSP = eta_rad*slipVel + tauQSP
+  // sxy at the fault already contains the radiated waves: it is the stress tau that friction balances. tauQS = tau + eta V
+  // is the quasi-dynamic meaning of that field, so both go on smoothly over a switch
+  VecCopy(_fault_fd->_tauQSP,_fault_fd->_tauP);
+  VecPointwiseMult(_fault_fd->_tauQSP,_fault_qd->_eta_rad,_fault_fd->_slipVel);
+  VecAXPY(_fault_fd->_tauQSP,1.0,_fault_fd->_tauP);
 
   // update surface displacement
   ierr = _material->setSurfDisp(); CHKERRQ(ierr);
@@ -2308,8 +2311,11 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::d_dt(const PetscScalar time, cons
   ierr = VecScatterBegin(*_body2fault, sxy, _fault_fd->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
   ierr = VecScatterEnd(*_body2fault, sxy, _fault_fd->_tauQSP, INSERT_VALUES, SCATTER_FORWARD); CHKERRQ(ierr);
   VecAXPY(_fault_fd->_tauQSP, 1.0, _fault_fd->_prestress);
-  VecPointwiseMult(_fault_fd->_tauP,_fault_qd->_eta_rad,_fault_fd->_slipVel);
-  VecAYPX(_fault_fd->_tauP,-1.0,_fault_fd->_tauQSP); // tauP = -tauP + tauQSP = eta_rad*slipVel + tauQSP
+  // sxy at the fault already contains the radiated waves: it is the stress tau that friction balances. tauQS = tau + eta V
+  // is the quasi-dynamic meaning of that field, so both go on smoothly over a switch
+  VecCopy(_fault_fd->_tauQSP,_fault_fd->_tauP);
+  VecPointwiseMult(_fault_fd->_tauQSP,_fault_qd->_eta_rad,_fault_fd->_slipVel);
+  VecAXPY(_fault_fd->_tauQSP,1.0,_fault_fd->_tauP);
 
   // update surface displacement
   ierr = _material->setSurfDisp(); CHKERRQ(ierr);
