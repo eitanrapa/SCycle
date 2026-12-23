@@ -37,6 +37,10 @@ StrikeSlip_LinearElastic_fd::StrikeSlip_LinearElastic_fd(Domain&D)
 
   _body2fault = &(D._scatters["body2L"]);
   _fault = new Fault_fd(D, D._scatters["body2L"],_faultTypeScale); // fault
+  if (_fault->_stateLaw == "flashHeating" && _fault->_VwType == "function_of_Tw") {
+    PetscPrintf(PETSC_COMM_WORLD,"Error: VwType = function_of_Tw needs the fault's temperature, which momentumBalanceType = dynamic does not have; use constant.\n");
+    assert(0);
+  }
   _material = new LinearElastic(D,_mat_bcRType,_mat_bcTType,_mat_bcLType,_mat_bcBType);
   _cs = _material->_cs;
   _rho = _material->_rho;
@@ -171,9 +175,8 @@ PetscErrorCode StrikeSlip_LinearElastic_fd::checkInput()
     ierr = PetscPrintf(PETSC_COMM_WORLD,"Starting %s in %s\n",funcName.c_str(),FILENAME);
     CHKERRQ(ierr);
   #endif
-  if (_D->_Nz == 1) {
-    PetscPrintf(PETSC_COMM_WORLD,"Warning: fully dynamic simulations on 1D grids (Nz = 1) are untested; the fully dynamic phase of quasidynamic_and_dynamic runs diverges on them.\n");
-  }
+  ierr = refuseInput(_D->_file,_delim,{"thermalCoupling","evolveTemperature","hydraulicCoupling","guessSteadyStateICs","interiorFaults","strideSeries","computeSurfVel"},
+    "momentumBalanceType = dynamic"); CHKERRQ(ierr);
   assert(_maxStepCount >= 0);
   assert(_initTime >= 0);
   assert(_maxTime >= 0 && _maxTime>=_initTime);

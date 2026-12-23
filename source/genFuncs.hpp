@@ -136,6 +136,9 @@ double MMS_test(double y,double z);
 PetscErrorCode setVec(Vec& vec, const Vec& coord, vector<double>& vals,vector<double>& depths);
 
 // map to vector
+PetscErrorCode solveKSP(KSP& ksp, const Vec& rhs, Vec& x, const std::string& what); // KSPSolve that stops the run if the solver failed
+PetscErrorCode loadKept(Vec& v, PetscViewer& viewer, const std::string& key, const std::string& file); // VecLoad, with a note if the input differs
+PetscErrorCode refuseInput(const char* file, const std::string& delim, const std::vector<std::string>& keys, const std::string& mode); // stops if one is on
 PetscErrorCode openLastSteadyState(const std::string& outputDir, PetscViewer& viewer); // data_steadyState.h5 at its last iteration
 PetscErrorCode mapToVec(Vec& vec, double(*func)(double),const Vec& yV);
 PetscErrorCode mapToVec(Vec& vec, double(*func)(double,double), const Vec& yV, const double t);

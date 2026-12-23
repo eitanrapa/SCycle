@@ -260,6 +260,7 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::checkInput()
     ierr = PetscPrintf(PETSC_COMM_WORLD,"Starting %s in %s\n",funcName.c_str(),FILENAME);
     CHKERRQ(ierr);
   #endif
+  ierr = refuseInput(_D->_file,_delim,{"interiorFaults","strideSeries","computeSurfVel"},"momentumBalanceType = quasidynamic_and_dynamic"); CHKERRQ(ierr);
 
   assert(_guessSteadyStateICs == 0 || _guessSteadyStateICs == 1);
 

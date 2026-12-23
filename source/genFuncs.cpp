@@ -1,5 +1,7 @@
 #include "genFuncs.hpp"
+#include <algorithm>
 #include <cstdio>
+#include <set>
 #include <cstring>
 #include <signal.h>
 #include <cerrno>
@@ -698,6 +700,70 @@ PetscErrorCode setVec(Vec& vec, const Vec& coord, vector<double>& vals,vector<do
   return ierr;
 }
 
+
+
+// KSPSolve, and a look at how it ended. A factorization or iteration that broke down stops the run (its result would be used
+// as if it were a solution); one that ran out of iterations is reported once.
+PetscErrorCode solveKSP(KSP& ksp, const Vec& rhs, Vec& x, const string& what)
+{
+  PetscErrorCode ierr = 0;
+  static std::set<string> reported;
+  ierr = KSPSolve(ksp,rhs,x); CHKERRQ(ierr);
+  KSPConvergedReason why;
+  ierr = KSPGetConvergedReason(ksp,&why); CHKERRQ(ierr);
+  if (why >= 0) { return ierr; }
+  if (why == KSP_DIVERGED_ITS) {
+    if (reported.insert(what).second) {
+      PetscPrintf(PETSC_COMM_WORLD,"Warning: the linear solver of %s stopped at its largest number of iterations, short of its tolerance.\n",what.c_str());
+    }
+    return ierr;
+  }
+  SETERRQ(PETSC_COMM_WORLD,PETSC_ERR_CONV_FAILED,"the linear solver of %s failed: %s",what.c_str(),KSPConvergedReasons[why]);
+}
+
+
+// VecLoad of a parameter that a restart takes from the checkpoint. v holds the input's values on entry; if they differ, a note
+// says that the checkpoint's are kept. Parameters that came from a file of inputDir (file) are not compared.
+PetscErrorCode loadKept(Vec& v, PetscViewer& viewer, const string& key, const string& file)
+{
+  PetscErrorCode ierr = 0;
+  Vec given;
+  ierr = VecDuplicate(v,&given); CHKERRQ(ierr);
+  ierr = VecCopy(v,given); CHKERRQ(ierr);
+  ierr = VecLoad(v,viewer); CHKERRQ(ierr);
+  if (file.empty() || !doesFileExist(file)) {
+    PetscReal size = 0, change = 0;
+    ierr = VecNorm(v,NORM_INFINITY,&size); CHKERRQ(ierr);
+    ierr = VecAXPY(given,-1.0,v); CHKERRQ(ierr);
+    ierr = VecNorm(given,NORM_INFINITY,&change); CHKERRQ(ierr);
+    if (change > 1e-12*size) {
+      PetscPrintf(PETSC_COMM_WORLD,"Note: a restart keeps the parameters of its checkpoint; the different %s of the input are not used.\n",key.c_str());
+    }
+  }
+  ierr = VecDestroy(&given); CHKERRQ(ierr);
+  return ierr;
+}
+
+
+// Stops with a message if the input file turns on something that a mode does not do and would ignore: keys whose value is
+// not one of no, off, 0, -1, [] (settings every component reads for itself are otherwise skipped without a word)
+PetscErrorCode refuseInput(const char* file, const string& delim, const vector<string>& keys, const string& mode)
+{
+  ifstream infile(file);
+  string line;
+  while (getline(infile, line)) {
+    const size_t pos = line.find(delim);
+    if (pos == string::npos) { continue; }
+    const string var = line.substr(0,pos);
+    string rhs = line.substr(pos+delim.length());
+    rhs = rhs.substr(0,rhs.find(" "));
+    if (rhs == "no" || rhs == "off" || rhs == "0" || rhs == "-1" || rhs == "[]") { continue; }
+    if (std::find(keys.begin(),keys.end(),var) == keys.end()) { continue; }
+    PetscPrintf(PETSC_COMM_WORLD,"Error: %s = %s has no effect with %s: remove it or use another mode.\n",var.c_str(),rhs.c_str(),mode.c_str());
+    assert(0);
+  }
+  return 0;
+}
 
 
 // Opens data_steadyState.h5 for reading at its last iteration (the fields are saved once per iteration, and a load

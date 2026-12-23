@@ -291,6 +291,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::checkInput()
     ierr = PetscPrintf(PETSC_COMM_WORLD,"Starting %s in %s\n",funcName.c_str(),FILENAME);
     CHKERRQ(ierr);
   #endif
+  ierr = refuseInput(_D->_file,_delim,{"interiorFaults","strideSeries","computeSurfVel"},"momentumBalanceType = quasidynamic_and_dynamic"); CHKERRQ(ierr);
 
   // The fully dynamic phase diverges on 1D grids (Nz = 1): the slip rate grows without bound
   // after the switch (seen in the original code too); 2D grids work.
