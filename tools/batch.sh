@@ -83,6 +83,7 @@ state_of() {
 start() {
   local jobs=0 np wait=0 in p s pending=() live=0
   np=$(cat "$dir/queue.np" 2> /dev/null); np=${np:-1}   # ranks per run: those of the last start
+  if [[ -z ${MPIEXEC_FLAGS+set} && -f $dir/queue.flags ]]; then export MPIEXEC_FLAGS=$(< "$dir/queue.flags"); fi # and its MPI flags
   while [[ $# -gt 0 ]]; do
     case $1 in
       -j) jobs=$2; shift 2 ;;
@@ -127,6 +128,7 @@ start() {
 
   printf '%s\n' "${pending[@]}" > "$dir/queue.txt"
   echo "$np" > "$dir/queue.np"
+  if [[ -n ${MPIEXEC_FLAGS+set} ]]; then echo "$MPIEXEC_FLAGS" > "$dir/queue.flags"; fi
   if (( wait )); then
     bash "$self" _queue "$dir" "$jobs" "$np" < /dev/null
     status
