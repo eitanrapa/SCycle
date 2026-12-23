@@ -2076,7 +2076,7 @@ PetscErrorCode Fault_fd::d_dt(const PetscScalar time,const PetscScalar deltaT, m
     }
     else {
       PetscScalar fric = Co[Jj] + strength_psi(sNEff[Jj], psi[Jj], slipVel[Jj], a[Jj], _v0); // cohesion plus friction
-      PetscScalar alpha = 1.0 / (rho[Jj] * alphay[Jj]) * fric / slipVel[Jj];
+      PetscScalar alpha = 0.5*_faultTypeScale / (rho[Jj] * alphay[Jj]) * fric / slipVel[Jj];
       PetscScalar A = 1.0 + alpha * deltaT;
       slipVel[Jj] = Phi[Jj] / (1. + _deltaT * alpha);
       u[Jj] = (2.*u[Jj]  +  (an[Jj] * deltaT*deltaT / rho[Jj])  +  (_deltaT*alpha-1.)*uPrev[Jj]) / A;
@@ -2147,8 +2147,9 @@ PetscErrorCode Fault_fd::setPhi(const PetscScalar deltaT)
   PetscInt Jj = 0;
   for (Ii = Istart; Ii < Iend; Ii++){
     an[Jj] = d2u[Jj] + tau0[Jj] / alphay[Jj];
-    Phi[Jj] = 2.0 / deltaT * (u[Jj] - uPrev[Jj]) + deltaT * an[Jj] / rho[Jj];
-    fricPen[Jj] = deltaT / alphay[Jj] / rho[Jj];
+    // slip rate = faultTypeScale du/dt: 2 du/dt where the other side mirrors this one, du/dt beside a rigid wall
+    Phi[Jj] = _faultTypeScale / deltaT * (u[Jj] - uPrev[Jj]) + 0.5*_faultTypeScale*deltaT * an[Jj] / rho[Jj];
+    fricPen[Jj] = 0.5*_faultTypeScale*deltaT / alphay[Jj] / rho[Jj];
     Jj++;
   }
 
