@@ -2220,7 +2220,8 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::integrateSS()
     PetscPrintf(PETSC_COMM_WORLD,"SS_index = %i\n",_SS_index);
 
     // brute force time integrate for steady-state shear stress the fault
-    solveSStau(_SS_index);
+    ierr = solveSStau(_SS_index); CHKERRQ(ierr);
+    if (stopSignal() != 0) { break; } // stopped by a signal during the transient
 
     // iterate to find effective viscosity etc
     solveSSViscoelasticProblem(_SS_index);
@@ -2347,12 +2348,15 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::solveSStau(const PetscInt Jj)
   _stepCount = 0;
   _initTime = 0;
   _currTime = _initTime;
+  _inDynamic = false; _allowed = false; _phaseCount = 0; // each transient starts quasi-dynamically
+  _stride1D = _stride1D_qd; _stride2D = _stride2D_qd;
 
   // ensure varQSSEx, varIm, and varFD contain updated versions of all fields
   ierr = _material->initiateIntegrand(_initTime,_varQSEx); CHKERRQ(ierr);
   ierr = _fault_qd->initiateIntegrand(_initTime,_varQSEx); CHKERRQ(ierr);
   if (_evolveTemperature == 1) { ierr = _he->initiateIntegrand(_initTime,_varQSEx,_varIm); CHKERRQ(ierr); }
   if (_evolveGrainSize == 1) { ierr = _grainDist->initiateIntegrand(_initTime,_varQSEx,_varIm); CHKERRQ(ierr); }
+  if (_hydraulicCoupling != "no") { ierr = _p->initiateIntegrand(_initTime,_varQSEx,_varIm); CHKERRQ(ierr); }
 
   if (_varQSEx.find("slip") != _varQSEx.end() ) { VecCopy(_material->_bcL,_varQSEx["slip"]); }
   else { Vec varSlip; VecDuplicate(_material->_bcL,&varSlip); VecCopy(_material->_bcL,varSlip); _varQSEx["slip"] = varSlip; }
