@@ -39,7 +39,16 @@ HeatEquation::HeatEquation(Domain& D)
   else if (_D->_restartFromChkptSS) { loadCheckpointSS(); }
   else { loadFieldsFromFiles(); }
 
-  if (_D->_restartFromChkpt == 0 && _D->_restartFromChkptSS == 0 &&_loadICs == 0 && _isMMS == 0 ) { computeInitialSteadyStateTemp(); }
+  if (_D->_restartFromChkpt == 0 && _D->_restartFromChkptSS == 0 &&_loadICs == 0 && _isMMS == 0 ) {
+    // a file T or dT without Tamb: the ambient geotherm is computed, the file gives the temperature
+    Vec Tfile, dTfile;
+    VecDuplicate(_T,&Tfile); VecCopy(_T,Tfile);
+    VecDuplicate(_dT,&dTfile); VecCopy(_dT,dTfile);
+    computeInitialSteadyStateTemp();
+    if (_TLoaded) { VecCopy(Tfile,_T); VecWAXPY(_dT,-1.0,_Tamb,_T); }
+    else if (_dTLoaded) { VecCopy(dTfile,_dT); VecWAXPY(_T,1.0,_Tamb,_dT); }
+    VecDestroy(&Tfile); VecDestroy(&dTfile);
+  }
 
   if (_heatEquationType == "transient" ) { setUpTransientProblem();}
   else if (_heatEquationType == "steadyState" ) { setUpSteadyStateProblem(); }
@@ -265,6 +274,9 @@ PetscErrorCode HeatEquation::loadFieldsFromFiles()
 
   // load dT (perturbation from ambient geotherm)
   loadVecFromInputFile(_dT,_inputDir,"dT",chkdT);
+
+  if (chkT!=1 && chkdT && chkTamb) { VecWAXPY(_T,1.0,_Tamb,_dT); } // Tamb and dT give T
+  _TLoaded = chkT; _dTLoaded = chkdT;
 
   // dT wasn't loaded, compute it from T and Tamb
   if (chkdT!=1 && chkTamb) {

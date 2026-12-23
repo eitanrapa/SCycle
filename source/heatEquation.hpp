@@ -50,6 +50,7 @@ public:
   PetscInt             _Nz_lab; // # of points to LAB depth (must be <= Nz)
   const PetscScalar    _Ly,_Lz,_dy,_dz;
   PetscScalar          _Lz_lab; // depth of LAB (must be <= Lz)
+  bool                 _TLoaded = false, _dTLoaded = false; // from files in inputDir
   PetscScalar          _zLab;   // depth of the last grid row of the lithosphere, _Nz_lab - 1 (at most _Lz_lab)
   Vec                 *_y,*_z; // to handle variable grid spacing
   string               _heatEquationType;
