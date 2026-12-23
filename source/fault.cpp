@@ -1719,7 +1719,7 @@ Fault_fd::Fault_fd(Domain &D, VecScatter& scatter2fault, const int& faultTypeSca
   }
   else {
     loadFieldsFromFiles();
-    loadVecFromInputFile(_tau0,_D->_inputDir,_prefix + "prestress");
+    VecCopy(_prestress,_tau0); // of the keys or the file: the stress the dynamic fault starts from
   }
 
 

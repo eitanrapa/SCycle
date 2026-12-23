@@ -453,7 +453,10 @@ PetscErrorCode StrikeSlip_LinearElastic_fd::d_dt(const PetscScalar time, const P
   // momentum balance equation except for fault boundary
   propagateWaves(time, deltaT, varNext, var, varPrev);
 
-  if (_initialConditions.compare("tau")==0) { _fault->updatePrestress(time); }
+  if (_initialConditions.compare("tau")==0) {
+    _fault->updatePrestress(time);
+    ierr = VecCopy(_fault->_prestress,_fault->_tau0); CHKERRQ(ierr); // the stress that drives the fault
+  }
   ierr = _fault->d_dt(time,_deltaT,varNext,var,varPrev); CHKERRQ(ierr);
 
   // update body u from fault u
