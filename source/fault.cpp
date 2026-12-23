@@ -1288,20 +1288,7 @@ PetscErrorCode Fault_qd::d_dt(const PetscScalar time, const map<string,Vec>& var
   VecAYPX(_tauP,-1.0,_tauQSP); // tau = tauQS - V*eta_rad
 
   // compute frictional strength of fault based on slip velocity, plus the cohesion
-  strength_psi_Vec(_strength, _psi, _slipVel, _a, _sNEff, _v0);
-  {
-    PetscScalar *strengthA;
-    const PetscScalar *CoA,*tauQSA;
-    PetscInt Istart,Iend;
-    VecGetOwnershipRange(_strength,&Istart,&Iend);
-    VecGetArray(_strength,&strengthA);
-    VecGetArrayRead(_cohesion,&CoA);
-    VecGetArrayRead(_tauQSP,&tauQSA);
-    for (PetscInt Jj = 0; Jj < Iend-Istart; Jj++) { strengthA[Jj] += copysign(CoA[Jj],tauQSA[Jj]); }
-    VecRestoreArray(_strength,&strengthA);
-    VecRestoreArrayRead(_cohesion,&CoA);
-    VecRestoreArrayRead(_tauQSP,&tauQSA);
-  }
+  ierr = updateStrength(); CHKERRQ(ierr);
 
   #if VERBOSE > 1
      PetscPrintf(PETSC_COMM_WORLD,"Ending %s in %s\n",funcName.c_str(),FILENAME);
@@ -1330,7 +1317,7 @@ PetscErrorCode Fault_qd::updateTauP()
   return ierr;
 }
 
-// update strength based on current state (slipVel and psi)
+// update strength based on current state (slipVel and psi), with the cohesion that resists slip in the direction of the stress
 PetscErrorCode Fault_qd::updateStrength()
 {
   PetscErrorCode ierr = 0;
@@ -1340,6 +1327,17 @@ PetscErrorCode Fault_qd::updateStrength()
   #endif
 
   ierr = strength_psi_Vec(_strength, _psi, _slipVel, _a, _sNEff, _v0);CHKERRQ(ierr);
+  PetscScalar *strengthA;
+  const PetscScalar *CoA,*tauQSA;
+  PetscInt Istart,Iend;
+  VecGetOwnershipRange(_strength,&Istart,&Iend);
+  VecGetArray(_strength,&strengthA);
+  VecGetArrayRead(_cohesion,&CoA);
+  VecGetArrayRead(_tauQSP,&tauQSA);
+  for (PetscInt Jj = 0; Jj < Iend-Istart; Jj++) { strengthA[Jj] += copysign(CoA[Jj],tauQSA[Jj]); }
+  VecRestoreArray(_strength,&strengthA);
+  VecRestoreArrayRead(_cohesion,&CoA);
+  VecRestoreArrayRead(_tauQSP,&tauQSA);
 
   #if VERBOSE > 1
      PetscPrintf(PETSC_COMM_WORLD,"Ending %s in %s\n",funcName.c_str(),FILENAME);

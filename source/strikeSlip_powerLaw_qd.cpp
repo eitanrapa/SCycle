@@ -2034,7 +2034,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::solveSStau(const PetscInt Jj)
   VecRestoreArray(_fault->_slipVel,&V);
 
   // compute frictional strength of fault based on updated slip velocity
-  strength_psi_Vec(_fault->_strength, _fault->_psi, _fault->_slipVel, _fault->_a, _fault->_sNEff, _fault->_v0);
+  ierr = _fault->updateStrength(); CHKERRQ(ierr);
   ierr = VecCopy(_fault->_strength,_fault->_tauP); CHKERRQ(ierr);
   ierr = VecCopy(_fault->_slipVel,_fault->_tauQSP); CHKERRQ(ierr); // V -> tauQS
   ierr = VecPointwiseMult(_fault->_tauQSP,_fault->_eta_rad,_fault->_tauQSP); CHKERRQ(ierr); // tauQS = V * eta_rad
