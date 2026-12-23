@@ -131,6 +131,9 @@ StrikeSlip_LinearElastic_qd_fd::~StrikeSlip_LinearElastic_qd_fd()
   VecDestroy(&_time2DVec);
   VecDestroy(&_dtime2DVec);
   VecDestroy(&_Req);
+  VecDestroy(&_regime1DVec);
+  VecDestroy(&_regime2DVec);
+  PetscViewerDestroy(&_viewerSS);
 
   delete _quadImex_qd;    _quadImex_qd = NULL;
   delete _quadEx_qd;      _quadEx_qd = NULL;
