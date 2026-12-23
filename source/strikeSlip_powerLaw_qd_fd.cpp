@@ -2479,7 +2479,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::solveSSViscoelasticProblem(const Petsc
 
     // update grain size
     if (_computeSSGrainSize == 1) { solveSSGrainSize(Jj); }
-    if (_grainSizeEvCoupling == "coupled") { _material->updateGrainSize(_varSS["grainSize"]); }
+    if (_grainSizeEvCoupling == "coupled" && _computeSSGrainSize == 1) { _material->updateGrainSize(_varSS["grainSize"]); } // else not in varSS
 
     _material->computeViscosity(_material->_effViscCap); // new viscosity
 
