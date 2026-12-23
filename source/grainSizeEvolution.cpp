@@ -407,6 +407,8 @@ PetscErrorCode GrainSizeEvolution::computeMaxTimeStep(PetscScalar& maxTimeStep, 
   VecGetArrayRead(_gamma,&g);
   VecGetArrayRead(sdev,&s);
   VecGetArrayRead(dgdev_disl,&dgdev);
+  const PetscScalar *d;
+  VecGetArrayRead(_d,&d);
   VecGetArray(Tg,&tg);
   const PetscScalar *fc = NULL, *Q = NULL, *dz = NULL;
   if (_fCat != NULL) {
@@ -426,6 +428,9 @@ PetscErrorCode GrainSizeEvolution::computeMaxTimeStep(PetscScalar& maxTimeStep, 
     if (fc != NULL) { b += fc[Jj] * PetscMax(0.0, Q != NULL ? Q[Jj] : _QTest) / (_c * g[Jj]); } // cataclastic sink, without its floor
     tg[Jj] = pow(b,-p[Jj]/(p[Jj]+1.0)) * pow(a,-1.0/(p[Jj]+1.0));
     if (dz != NULL) { tg[Jj] = PetscMin(tg[Jj], pow(dz[Jj],p[Jj])/(_dZExp*a)); } // relaxation to the pinned size
+    // tg is the time scale at the steady size. Away from it dd/dt = a d^(1-p) - b d^2 relaxes at (p-1) a d^-p + 2 b d, which
+    // is far faster for large or very small grains; two relaxation times is safely stable for every integrator
+    if (d[Jj] > 0) { tg[Jj] = PetscMin(tg[Jj], 2.0/((p[Jj]-1.0)*a*pow(d[Jj],-p[Jj]) + 2.0*b*d[Jj])); }
 
     Jj++;
   }
@@ -437,6 +442,7 @@ PetscErrorCode GrainSizeEvolution::computeMaxTimeStep(PetscScalar& maxTimeStep, 
   VecRestoreArrayRead(_gamma,&g);
   VecRestoreArrayRead(sdev,&s);
   VecRestoreArrayRead(dgdev_disl,&dgdev);
+  VecRestoreArrayRead(_d,&d);
   VecRestoreArray(Tg,&tg);
   if (fc != NULL) { VecRestoreArrayRead(_fCat,&fc); }
   if (Q != NULL) { VecRestoreArrayRead(*Qfault,&Q); }
