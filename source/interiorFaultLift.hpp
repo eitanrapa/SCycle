@@ -49,6 +49,12 @@
  * of which only the rows near the fault count (A 1 is the penalty of a base or surface that is held). Both blocks feel exactly this traction, so the force in the
  * crust is the friction's; it is second order in the row spacing, with or without viscous strain.
  *
+ * What the lift adds to the right-hand side, the strain, ... is nonzero only on the few rows whose y-stencil crosses the
+ * fault, and those operators do not couple depths. For an operator M in y the crossing part of the lift,
+ *     (1 - step) .* M U - step .* M (Ut - U),
+ * is therefore aS .* slip + aC .* c with two fields computed once (crossingCoefs), instead of products with whole-grid
+ * matrices at every evaluation. A enters like this in J (its part in z acts within a row and crosses nothing).
+ *
  * Requires mu continuous across the fault and the fault at least 6 rows from the y-boundaries
  * (the boundary closures of the y-operators span 6 rows).
  */
@@ -58,6 +64,9 @@ private:
   // disable default copy constructor and assignment operator
   InteriorFaultLift(const InteriorFaultLift& that);
   InteriorFaultLift& operator=(const InteriorFaultLift& rhs);
+
+  PetscErrorCode depthPart(const Mat& A);    // builds _Zd
+  PetscErrorCode strainCoefs(SbpOps* sbp);   // builds _gS and _gC
 
 public:
   Domain      *_D;
@@ -70,6 +79,10 @@ public:
   Vec          _c;           // B+: c(z) = -(mu delta')'/mu on every row (body field)
   Vec          _cFault, _Aq; // B+: c on the fault nodes, and (A q) on row _iRow (computed once)
   Vec          _halfDy2, _dy; // B+: (y - yf)^2 / 2 and y - yf (body fields)
+  Vec          _slip;        // the slip copied to every row (body field)
+  Vec          _aS, _aC;     // crossing coefficients of A, for addToRhs (body fields, computed once)
+  Vec          _gS, _gC;     // of D_y on the band, with - c (y - yf) past the fault, for correctStrain and correctStress
+  Mat          _Zd;          // row _iRow of A on a fault vector copied to every row: the z-part of A (body x fault)
   Vec          _work, _work2; // body work vectors
   Vec          _W, _Wg;      // fluxTraction: A P and B^T P on the rows near the fault, 0 elsewhere (body fields)
   Vec          _fluxNorm;    // fluxTraction: H_z z_r on the fault nodes
@@ -94,6 +107,11 @@ public:
   // the traction the momentum balance A u = B gVxy + C gVxz + ... passes across the fault (rock that also
   // creeps); u and gVxy are body fields, and A and B are needed at the first call only
   PetscErrorCode fluxTraction(const Vec& u, const Vec& gVxy, const Mat& A, const Mat& B, const Vec& mu, Vec& tau);
+
+  // the fields aS and aC of the crossing part of an operator M in y (created here; the caller destroys them), and
+  // out += f (aS .* slip + aC .* c) for the slip of the last setSlip
+  PetscErrorCode crossingCoefs(const Mat& M, Vec& aS, Vec& aC);
+  PetscErrorCode addCrossing(const Vec& aS, const Vec& aC, const PetscScalar f, Vec& out) const;
 
   // the row iRow such that y lies between rows iRow and iRow + 1, and the midpoint of those rows;
   // stops with a message if the fault would be closer than 6 rows to the left or right boundary

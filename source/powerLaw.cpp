@@ -18,7 +18,7 @@ PowerLaw::PowerLaw(Domain& D,std::string bcRType,std::string bcTType,std::string
   _gTxy(NULL),_gVxy(NULL),_dgVxy(NULL),_gTxz(NULL),_gVxz(NULL),_dgVxz(NULL),_dgVdev(NULL),_dgVdev_disl(NULL),
   _linSolverSS("MUMPSCHOLESKY"),_linSolverTrans("MUMPSCHOLESKY"),_bcRType(bcRType),_bcTType(bcTType),_bcLType(bcLType),_bcBType(bcBType),
   _rhs(NULL),_bcR(NULL),_bcT(NULL),_bcL(NULL),_bcB(NULL),_bcRShift(NULL),_bcTShift(NULL),
-  _ksp(NULL),_pc(NULL),_kspTol(1e-10),_sbp(NULL),_B(NULL),_C(NULL),_relaxRemainder(-1),_RgY(NULL),_QY(NULL),_RgZ(NULL),_QZ(NULL),_invHJ(NULL),_sxyD(NULL),
+  _ksp(NULL),_pc(NULL),_kspTol(1e-10),_sbp(NULL),_B(NULL),_C(NULL),_relaxRemainder(-1),_RgYT(NULL),_QY(NULL),_RgZT(NULL),_QZ(NULL),_invHJ(NULL),_sxyD(NULL),
   _sbp_eta(NULL),_ksp_eta(NULL),_pc_eta(NULL),
   _integrateTime(0),_writeTime(0),_linSolveTime(0),_factorTime(0),_startTime(MPI_Wtime()),_miscTime(0),_linSolveCount(0)
 {
@@ -121,7 +121,8 @@ PowerLaw::~PowerLaw()
   KSPDestroy(&_ksp_eta);
   MatDestroy(&_B);
   MatDestroy(&_C);
-  MatDestroy(&_RgY); MatDestroy(&_QY); MatDestroy(&_RgZ); MatDestroy(&_QZ);
+  MatDestroy(&_RgYT); MatDestroy(&_QY); MatDestroy(&_RgZT); MatDestroy(&_QZ);
+  for (size_t i = 0; i < _rS.size(); i++) { VecDestroy(&_rS[i]); VecDestroy(&_rC[i]); }
   VecDestroy(&_invHJ); VecDestroy(&_sxyD); VecDestroy(&_penaltyY);
   delete _sbp; _sbp = NULL;
   delete _sbp_eta; _sbp_eta = NULL;
@@ -654,16 +655,21 @@ PetscErrorCode PowerLaw::initializeMomBalMats()
   // the remainder of the narrow stencils acts on the elastic strain (see powerLaw.hpp)
   if (_relaxRemainder == 1 && !_isMMS && _Ny > 1) {
     const bool var = (_D->_gridSpacingType.compare("variableGridSpacing")==0);
-    MatDestroy(&_RgY); MatDestroy(&_QY); MatDestroy(&_RgZ); MatDestroy(&_QZ);
+    MatDestroy(&_RgYT); MatDestroy(&_QY); MatDestroy(&_RgZT); MatDestroy(&_QZ);
+    Mat Rg;
     Vec coef;
     ierr = VecDuplicate(_mu,&coef); CHKERRQ(ierr);
     ierr = MatGetDiagonal(muqy,coef); CHKERRQ(ierr);
-    ierr = sbp_remainderStrain(_order,PETSC_TRUE,_Ny,_Nz,(var ? 1.0 : _Ly)/(_Ny-1.0),muqy,coef,zrxHz,var ? yq : (Mat) NULL,_RgY,_QY); CHKERRQ(ierr);
-    ierr = MatAXPY(_B,-1.0,_RgY,DIFFERENT_NONZERO_PATTERN); CHKERRQ(ierr);
+    ierr = sbp_remainderStrain(_order,PETSC_TRUE,_Ny,_Nz,(var ? 1.0 : _Ly)/(_Ny-1.0),muqy,coef,zrxHz,var ? yq : (Mat) NULL,Rg,_QY); CHKERRQ(ierr);
+    ierr = MatAXPY(_B,-1.0,Rg,DIFFERENT_NONZERO_PATTERN); CHKERRQ(ierr);
+    ierr = MatTranspose(Rg,MAT_INITIAL_MATRIX,&_RgYT); CHKERRQ(ierr);
+    ierr = MatDestroy(&Rg); CHKERRQ(ierr);
     if (_Nz > 1) {
       ierr = MatGetDiagonal(murz,coef); CHKERRQ(ierr);
-      ierr = sbp_remainderStrain(_order,PETSC_FALSE,_Ny,_Nz,(var ? 1.0 : _Lz)/(_Nz-1.0),murz,coef,yqxHy,var ? zr : (Mat) NULL,_RgZ,_QZ); CHKERRQ(ierr);
-      ierr = MatAXPY(_C,-1.0,_RgZ,DIFFERENT_NONZERO_PATTERN); CHKERRQ(ierr);
+      ierr = sbp_remainderStrain(_order,PETSC_FALSE,_Ny,_Nz,(var ? 1.0 : _Lz)/(_Nz-1.0),murz,coef,yqxHy,var ? zr : (Mat) NULL,Rg,_QZ); CHKERRQ(ierr);
+      ierr = MatAXPY(_C,-1.0,Rg,DIFFERENT_NONZERO_PATTERN); CHKERRQ(ierr);
+      ierr = MatTranspose(Rg,MAT_INITIAL_MATRIX,&_RgZT); CHKERRQ(ierr);
+      ierr = MatDestroy(&Rg); CHKERRQ(ierr);
     }
     if (_invHJ == NULL) { ierr = VecDuplicate(_mu,&_invHJ); CHKERRQ(ierr); }
     ierr = MatGetDiagonal(yqxzrxH,_invHJ); CHKERRQ(ierr);
@@ -1536,7 +1542,7 @@ PetscErrorCode PowerLaw::computeStresses()
     VecAXPY(_sxz,-1.0,_gVxz);
     VecPointwiseMult(_sxz,_sxz,_mu);
   }
-  if (_RgY != NULL) { ierr = addRemainderStress(); CHKERRQ(ierr); }
+  if (_RgYT != NULL) { ierr = addRemainderStress(); CHKERRQ(ierr); }
 
   computeSDev();
 
@@ -1554,7 +1560,7 @@ PetscErrorCode PowerLaw::computeStresses()
 
 // The stress conjugate to the viscous strain in the remainder's energy: (Rg'u - Q gV)/(H J), added to sxy and sxz.
 // In y, u enters without the jumps of the interior faults, as in computeTotalStrains: on the rows up to a fault
-// u - U, past it u - U + Ut.
+// u - U, past it u - U + Ut, which takes the fault's crossing part out of Rg'u.
 PetscErrorCode PowerLaw::addRemainderStress()
 {
   PetscErrorCode ierr = 0;
@@ -1564,21 +1570,22 @@ PetscErrorCode PowerLaw::addRemainderStress()
 
   if (_sxyD == NULL) { ierr = VecDuplicate(_sxy,&_sxyD); CHKERRQ(ierr); }
   ierr = VecCopy(_sxy,_sxyD); CHKERRQ(ierr);
-  ierr = MatMultTranspose(_RgY,_u,a); CHKERRQ(ierr);
+  ierr = MatMult(_RgYT,_u,a); CHKERRQ(ierr);
   for (size_t i = 0; i < _lifts.size(); i++) {
-    ierr = MatMultTranspose(_RgY,_lifts[i]->_U,b); CHKERRQ(ierr);
-    ierr = VecAXPY(a,-1.0,b); CHKERRQ(ierr);
-    ierr = MatMultTranspose(_RgY,_lifts[i]->_Ut,b); CHKERRQ(ierr);
-    ierr = VecPointwiseMult(b,b,_lifts[i]->_step); CHKERRQ(ierr);
-    ierr = VecAXPY(a,1.0,b); CHKERRQ(ierr);
+    if (_rS.size() <= i) {
+      Vec rS, rC;
+      ierr = _lifts[i]->crossingCoefs(_RgYT,rS,rC); CHKERRQ(ierr);
+      _rS.push_back(rS); _rC.push_back(rC);
+    }
+    ierr = _lifts[i]->addCrossing(_rS[i],_rC[i],-1.0,a); CHKERRQ(ierr);
   }
   ierr = MatMult(_QY,_gVxy,b); CHKERRQ(ierr);
   ierr = VecAXPY(a,-1.0,b); CHKERRQ(ierr);
   ierr = VecPointwiseMult(a,a,_invHJ); CHKERRQ(ierr);
   ierr = VecAXPY(_sxy,1.0,a); CHKERRQ(ierr);
 
-  if (_RgZ != NULL) {
-    ierr = MatMultTranspose(_RgZ,_u,a); CHKERRQ(ierr);
+  if (_RgZT != NULL) {
+    ierr = MatMult(_RgZT,_u,a); CHKERRQ(ierr);
     ierr = MatMult(_QZ,_gVxz,b); CHKERRQ(ierr);
     ierr = VecAXPY(a,-1.0,b); CHKERRQ(ierr);
     ierr = VecPointwiseMult(a,a,_invHJ); CHKERRQ(ierr);

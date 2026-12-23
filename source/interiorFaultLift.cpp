@@ -1,4 +1,6 @@
 #include "interiorFaultLift.hpp"
+#include <map>
+#include <vector>
 
 #define FILENAME "interiorFaultLift.cpp"
 
@@ -7,7 +9,8 @@ using namespace std;
 
 InteriorFaultLift::InteriorFaultLift(Domain& D, const PetscInt iRow, const bool kinkLift)
 : _D(&D), _iRow(iRow), _yFault(0.), _kinkLift(kinkLift),
-  _step(NULL), _band(NULL), _Ut(NULL), _U(NULL), _c(NULL), _cFault(NULL), _Aq(NULL), _halfDy2(NULL), _dy(NULL), _work(NULL), _work2(NULL),
+  _step(NULL), _band(NULL), _Ut(NULL), _U(NULL), _c(NULL), _cFault(NULL), _Aq(NULL), _halfDy2(NULL), _dy(NULL),
+  _slip(NULL), _aS(NULL), _aC(NULL), _gS(NULL), _gC(NULL), _Zd(NULL), _work(NULL), _work2(NULL),
   _W(NULL), _Wg(NULL), _fluxNorm(NULL),
   _tauPlus(NULL), _cPlus(NULL), _muPlus(NULL), _dyPlus(0.),
   _fault2body(NULL), _rowMinus(NULL), _rowPlus(NULL)
@@ -36,6 +39,7 @@ InteriorFaultLift::InteriorFaultLift(Domain& D, const PetscInt iRow, const bool 
   VecDuplicate(D._y,&_band);
   VecDuplicate(D._y,&_Ut); VecSet(_Ut,0.);
   VecDuplicate(D._y,&_U);  VecSet(_U,0.);
+  VecDuplicate(D._y,&_slip); VecSet(_slip,0.);
   VecDuplicate(D._y,&_work);
   VecDuplicate(D._y,&_work2);
   PetscInt Istart, Iend;
@@ -94,6 +98,9 @@ InteriorFaultLift::~InteriorFaultLift()
   VecDestroy(&_Aq);
   VecDestroy(&_halfDy2);
   VecDestroy(&_dy);
+  VecDestroy(&_slip);
+  VecDestroy(&_aS); VecDestroy(&_aC); VecDestroy(&_gS); VecDestroy(&_gC);
+  MatDestroy(&_Zd);
   VecDestroy(&_work);
   VecDestroy(&_work2);
   VecDestroy(&_W);
@@ -143,12 +150,68 @@ PetscErrorCode InteriorFaultLift::locate(Domain& D, const PetscScalar yWanted, P
 }
 
 
+// The crossing part of an operator M in y (see the header), from M on the step and on its complement, each also times
+// (y - yf)^2 / 2: the sums run over the entries on the other side of the fault only, so far rows get an exact 0.
+PetscErrorCode InteriorFaultLift::crossingCoefs(const Mat& M, Vec& aS, Vec& aC)
+{
+  PetscErrorCode ierr = 0;
+  Vec x, y;
+  ierr = VecDuplicate(_work,&x); CHKERRQ(ierr);
+  ierr = VecDuplicate(_work,&y); CHKERRQ(ierr);
+  aC = NULL;
+  for (int k = 0; k < (_kinkLift ? 2 : 1); k++) {
+    Vec a;
+    ierr = VecDuplicate(_work,&a); CHKERRQ(ierr);
+    ierr = VecCopy(_step,x); CHKERRQ(ierr);                              // rows past the fault
+    if (k == 1) { ierr = VecPointwiseMult(x,x,_halfDy2); CHKERRQ(ierr); }
+    ierr = MatMult(M,x,y); CHKERRQ(ierr);
+    ierr = VecPointwiseMult(x,_step,y); CHKERRQ(ierr);
+    ierr = VecWAXPY(a,-1.0,x,y); CHKERRQ(ierr);                          // (1 - step) .* M (step .* f)
+    ierr = VecSet(x,1.0); CHKERRQ(ierr);
+    ierr = VecAXPY(x,-1.0,_step); CHKERRQ(ierr);                         // rows up to the fault
+    if (k == 1) { ierr = VecPointwiseMult(x,x,_halfDy2); CHKERRQ(ierr); }
+    ierr = MatMult(M,x,y); CHKERRQ(ierr);
+    ierr = VecPointwiseMult(y,_step,y); CHKERRQ(ierr);
+    ierr = VecAXPY(a,-1.0,y); CHKERRQ(ierr);                             // - step .* M ((1 - step) .* f)
+    if (k == 0) { aS = a; } else { aC = a; }
+  }
+  ierr = VecDestroy(&x); CHKERRQ(ierr);
+  ierr = VecDestroy(&y); CHKERRQ(ierr);
+  return ierr;
+}
+
+
+// out += f (aS .* slip + aC .* c), on the rows a stencil can reach across the fault
+PetscErrorCode InteriorFaultLift::addCrossing(const Vec& aS, const Vec& aC, const PetscScalar f, Vec& out) const
+{
+  PetscErrorCode ierr = 0;
+  const PetscInt Nz = _D->_Nz;
+  PetscInt lo, hi;
+  ierr = VecGetOwnershipRange(out,&lo,&hi); CHKERRQ(ierr);
+  const PetscInt first = max(lo,(_iRow - 7)*Nz), last = min(hi,(_iRow + 9)*Nz);
+  if (first >= last) { return ierr; }
+  const PetscScalar *a, *s, *b = NULL, *c = NULL;
+  PetscScalar *o;
+  ierr = VecGetArrayRead(aS,&a); CHKERRQ(ierr);
+  ierr = VecGetArrayRead(_slip,&s); CHKERRQ(ierr);
+  if (aC != NULL) { ierr = VecGetArrayRead(aC,&b); CHKERRQ(ierr); ierr = VecGetArrayRead(_c,&c); CHKERRQ(ierr); }
+  ierr = VecGetArray(out,&o); CHKERRQ(ierr);
+  for (PetscInt i = first - lo; i < last - lo; i++) { o[i] += f*(a[i]*s[i] + (b != NULL ? b[i]*c[i] : 0.0)); }
+  ierr = VecRestoreArray(out,&o); CHKERRQ(ierr);
+  ierr = VecRestoreArrayRead(aS,&a); CHKERRQ(ierr);
+  ierr = VecRestoreArrayRead(_slip,&s); CHKERRQ(ierr);
+  if (aC != NULL) { ierr = VecRestoreArrayRead(aC,&b); CHKERRQ(ierr); ierr = VecRestoreArrayRead(_c,&c); CHKERRQ(ierr); }
+  return ierr;
+}
+
+
 // Ut = slip (+ Kt with B+) on every row, U = Ut on rows past the fault
 PetscErrorCode InteriorFaultLift::setSlip(const Vec& slip, const Mat& A, const Vec* source)
 {
   PetscErrorCode ierr = 0;
-  ierr = VecScatterBegin(_fault2body,slip,_Ut,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
-  ierr = VecScatterEnd(_fault2body,slip,_Ut,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+  ierr = VecScatterBegin(_fault2body,slip,_slip,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+  ierr = VecScatterEnd(_fault2body,slip,_slip,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+  ierr = VecCopy(_slip,_Ut); CHKERRQ(ierr);
   if (_kinkLift) {
     if (_Aq == NULL) { // A q on row _iRow: the y-part of A on the quadratic, mu times the row weights
       ierr = VecDuplicate(_tauPlus,&_Aq); CHKERRQ(ierr);
@@ -156,9 +219,10 @@ PetscErrorCode InteriorFaultLift::setSlip(const Vec& slip, const Mat& A, const V
       ierr = MatMult(A,_halfDy2,_work); CHKERRQ(ierr);
       ierr = VecScatterBegin(*_rowMinus,_work,_Aq,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
       ierr = VecScatterEnd(*_rowMinus,_work,_Aq,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
+      ierr = depthPart(A); CHKERRQ(ierr);
     }
     // c = -(A delta - [S])/(A q) on row _iRow, the jump of w_yy across the fault, copied to every row
-    ierr = MatMult(A,_Ut,_work); CHKERRQ(ierr);
+    ierr = MatMult(_Zd,slip,_work); CHKERRQ(ierr);
     ierr = VecScatterBegin(*_rowMinus,_work,_cFault,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
     ierr = VecScatterEnd(*_rowMinus,_work,_cFault,INSERT_VALUES,SCATTER_FORWARD); CHKERRQ(ierr);
     if (source != NULL) { // [S] = S(_iRow + 1) - S(_iRow)
@@ -182,15 +246,64 @@ PetscErrorCode InteriorFaultLift::setSlip(const Vec& slip, const Mat& A, const V
 }
 
 
+// _Zd: row _iRow of A acting on a fault vector copied to every row. The entries of A at one depth add up, so the
+// y-part of A drops out and its z-part with the top and bottom boundary terms remains.
+PetscErrorCode InteriorFaultLift::depthPart(const Mat& A)
+{
+  PetscErrorCode ierr = 0;
+  const PetscInt Nz = _D->_Nz;
+  PetscInt lo, hi, zlo, zhi;
+  ierr = VecGetOwnershipRange(_work,&lo,&hi); CHKERRQ(ierr);
+  ierr = VecGetOwnershipRange(_tauPlus,&zlo,&zhi); CHKERRQ(ierr);
+  const PetscInt first = max(lo,_iRow*Nz), last = min(hi,(_iRow + 1)*Nz);
+  vector<PetscInt> dnnz(hi-lo,0), onnz(hi-lo,0);
+  vector<map<PetscInt,PetscScalar> > rows(first < last ? last - first : 0);
+  for (PetscInt Ii = first; Ii < last; Ii++) {
+    PetscInt n; const PetscInt *cols; const PetscScalar *vals;
+    ierr = MatGetRow(A,Ii,&n,&cols,&vals); CHKERRQ(ierr);
+    for (PetscInt k = 0; k < n; k++) { rows[Ii-first][cols[k] % Nz] += vals[k]; }
+    ierr = MatRestoreRow(A,Ii,&n,&cols,&vals); CHKERRQ(ierr);
+    for (map<PetscInt,PetscScalar>::iterator it = rows[Ii-first].begin(); it != rows[Ii-first].end(); it++) {
+      if (it->first >= zlo && it->first < zhi) { dnnz[Ii-lo]++; } else { onnz[Ii-lo]++; }
+    }
+  }
+  ierr = MatCreateAIJ(PETSC_COMM_WORLD,hi-lo,zhi-zlo,PETSC_DETERMINE,PETSC_DETERMINE,0,dnnz.data(),0,onnz.data(),&_Zd); CHKERRQ(ierr);
+  for (PetscInt Ii = first; Ii < last; Ii++) {
+    for (map<PetscInt,PetscScalar>::iterator it = rows[Ii-first].begin(); it != rows[Ii-first].end(); it++) {
+      ierr = MatSetValue(_Zd,Ii,it->first,it->second,INSERT_VALUES); CHKERRQ(ierr);
+    }
+  }
+  ierr = MatAssemblyBegin(_Zd,MAT_FINAL_ASSEMBLY); CHKERRQ(ierr);
+  ierr = MatAssemblyEnd(_Zd,MAT_FINAL_ASSEMBLY); CHKERRQ(ierr);
+  return ierr;
+}
+
+
 // rhs += A U - step .* (A Ut): the right-hand side for the displacement u with this fault's jump
 PetscErrorCode InteriorFaultLift::addToRhs(const Mat& A, Vec& rhs)
 {
   PetscErrorCode ierr = 0;
-  ierr = MatMult(A,_U,_work); CHKERRQ(ierr);
-  ierr = VecAXPY(rhs,1.0,_work); CHKERRQ(ierr);
-  ierr = MatMult(A,_Ut,_work); CHKERRQ(ierr);
-  ierr = VecPointwiseMult(_work,_step,_work); CHKERRQ(ierr);
-  ierr = VecAXPY(rhs,-1.0,_work); CHKERRQ(ierr);
+  if (_aS == NULL) { ierr = crossingCoefs(A,_aS,_aC); CHKERRQ(ierr); }
+  ierr = addCrossing(_aS,_aC,1.0,rhs); CHKERRQ(ierr);
+  return ierr;
+}
+
+
+// D_y U on the band rows, less c (y - yf) past the fault, as _gS .* slip + _gC .* c
+PetscErrorCode InteriorFaultLift::strainCoefs(SbpOps* sbp)
+{
+  PetscErrorCode ierr = 0;
+  ierr = VecDuplicate(_work,&_gS); CHKERRQ(ierr);
+  ierr = sbp->Dy(_step,_gS); CHKERRQ(ierr);
+  ierr = VecPointwiseMult(_gS,_gS,_band); CHKERRQ(ierr);
+  if (_kinkLift) {
+    ierr = VecDuplicate(_work,&_gC); CHKERRQ(ierr);
+    ierr = VecPointwiseMult(_work,_step,_halfDy2); CHKERRQ(ierr);
+    ierr = sbp->Dy(_work,_gC); CHKERRQ(ierr);
+    ierr = VecPointwiseMult(_work,_step,_dy); CHKERRQ(ierr);
+    ierr = VecAXPY(_gC,-1.0,_work); CHKERRQ(ierr);
+    ierr = VecPointwiseMult(_gC,_gC,_band); CHKERRQ(ierr);
+  }
   return ierr;
 }
 
@@ -201,14 +314,10 @@ PetscErrorCode InteriorFaultLift::addToRhs(const Mat& A, Vec& rhs)
 PetscErrorCode InteriorFaultLift::correctStress(Vec& sxy, SbpOps* sbp, const Vec& mu)
 {
   PetscErrorCode ierr = 0;
-  ierr = sbp->muxDy(_U,_work); CHKERRQ(ierr);           // mu D_y U
-  if (_kinkLift) {
-    ierr = VecPointwiseMult(_work2,_c,_dy); CHKERRQ(ierr);
-    ierr = VecPointwiseMult(_work2,_work2,_step); CHKERRQ(ierr);
-    ierr = VecPointwiseMult(_work2,_work2,mu); CHKERRQ(ierr);
-    ierr = VecAXPY(_work,-1.0,_work2); CHKERRQ(ierr);   // - mu c (y - yf) past the fault
-  }
-  ierr = VecPointwiseMult(_work,_work,_band); CHKERRQ(ierr);
+  if (_gS == NULL) { ierr = strainCoefs(sbp); CHKERRQ(ierr); }
+  ierr = VecSet(_work,0.0); CHKERRQ(ierr);
+  ierr = addCrossing(_gS,_gC,1.0,_work); CHKERRQ(ierr);
+  ierr = VecPointwiseMult(_work,_work,mu); CHKERRQ(ierr);
   ierr = VecAXPY(sxy,-1.0,_work); CHKERRQ(ierr);
   return ierr;
 }
@@ -218,14 +327,8 @@ PetscErrorCode InteriorFaultLift::correctStress(Vec& sxy, SbpOps* sbp, const Vec
 PetscErrorCode InteriorFaultLift::correctStrain(Vec& gxy, SbpOps* sbp)
 {
   PetscErrorCode ierr = 0;
-  ierr = sbp->Dy(_U,_work); CHKERRQ(ierr);              // D_y U
-  if (_kinkLift) {
-    ierr = VecPointwiseMult(_work2,_c,_dy); CHKERRQ(ierr);
-    ierr = VecPointwiseMult(_work2,_work2,_step); CHKERRQ(ierr);
-    ierr = VecAXPY(_work,-1.0,_work2); CHKERRQ(ierr);   // - c (y - yf) past the fault
-  }
-  ierr = VecPointwiseMult(_work,_work,_band); CHKERRQ(ierr);
-  ierr = VecAXPY(gxy,-1.0,_work); CHKERRQ(ierr);
+  if (_gS == NULL) { ierr = strainCoefs(sbp); CHKERRQ(ierr); }
+  ierr = addCrossing(_gS,_gC,-1.0,gxy); CHKERRQ(ierr);
   return ierr;
 }
 

@@ -113,7 +113,8 @@ class PowerLaw
     // The default (relaxRemainder = -1) is 1 with interior faults and 0 with a boundary fault, whose models then keep
     // the operators of the original code.
     int                   _relaxRemainder;
-    Mat                   _RgY,_QY,_RgZ,_QZ; // sbp_remainderStrain along y and z
+    Mat                   _RgYT,_QY,_RgZT,_QZ; // sbp_remainderStrain along y and z: Rg transposed, and Q
+    std::vector<Vec>      _rS,_rC;           // per interior fault: its crossing part in _RgYT (InteriorFaultLift::crossingCoefs)
     Vec                   _invHJ;            // 1/(H times the Jacobian)
     Vec                   _sxyD;             // mu (D_y u - gVxy) alone, the stress at a boundary fault
     PetscErrorCode        addRemainderStress();
