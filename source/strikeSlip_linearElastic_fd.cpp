@@ -607,7 +607,7 @@ PetscErrorCode StrikeSlip_LinearElastic_fd::computeTimeStep()
 
 
   // compute time step requested by user
-  PetscScalar cfl_deltaT = _CFL * gcfl *  max_deltaT;
+  PetscScalar cfl_deltaT = _CFL * max_deltaT; // max_deltaT is the stable step, with gcfl in it
   PetscScalar request_deltaT = _deltaT;
 
   _deltaT = max_deltaT; // ensure deltaT is assigned something sensible even if the conditionals have an error
