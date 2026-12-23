@@ -2385,8 +2385,8 @@ double startTime = MPI_Wtime();
   ierr = VecLoad(_bcT,viewer);                                          CHKERRQ(ierr);
   ierr = VecLoad(_bcRShift, viewer);                                    CHKERRQ(ierr);
 
-  ierr = VecLoad(_mu,viewer);                                           CHKERRQ(ierr);
-  ierr = VecLoad(_rho,viewer);                                          CHKERRQ(ierr);
+  ierr = loadKept(_mu, viewer, "muVals", _inputDir + "mu"); CHKERRQ(ierr);
+  ierr = loadKept(_rho, viewer, "rhoVals", _inputDir + "rho"); CHKERRQ(ierr);
   ierr = VecLoad(_cs,viewer);                                           CHKERRQ(ierr);
   ierr = VecLoad(_T,viewer);                                            CHKERRQ(ierr);
   ierr = VecLoad(_wetDist,viewer);                                      CHKERRQ(ierr);

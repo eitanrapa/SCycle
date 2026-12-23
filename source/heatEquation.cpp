@@ -2051,9 +2051,9 @@ PetscErrorCode HeatEquation::loadCheckpoint()
   ierr = PetscViewerHDF5Open(PETSC_COMM_WORLD, fileName.c_str(), FILE_MODE_READ, &viewer);CHKERRQ(ierr);
 
   ierr = PetscViewerHDF5PushGroup(viewer, "/heatEquation");             CHKERRQ(ierr);
-  ierr = VecLoad(_k, viewer);                                           CHKERRQ(ierr);
-  ierr = VecLoad(_rho, viewer);                                         CHKERRQ(ierr);
-  ierr = VecLoad(_c, viewer);                                           CHKERRQ(ierr);
+  ierr = loadKept(_k, viewer, "kVals", _inputDir + "k"); CHKERRQ(ierr);
+  ierr = loadKept(_rho, viewer, "rhoVals (heat equation)", _inputDir + "rho"); CHKERRQ(ierr);
+  ierr = loadKept(_c, viewer, "cVals", _inputDir + "c"); CHKERRQ(ierr);
   ierr = VecLoad(_Tamb, viewer);                                        CHKERRQ(ierr);
   // Gw and w are not loaded: both follow from wVals and the grid, and the constructor rebuilds them
   // exactly (constructMapV, normalizeGw). Loading the normalized Gw and normalizing it again changed it

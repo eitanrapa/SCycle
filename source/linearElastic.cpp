@@ -529,8 +529,8 @@ PetscErrorCode LinearElastic::loadCheckpoint()
 
   ierr = PetscViewerHDF5PushGroup(viewer, "/momBal");                   CHKERRQ(ierr);
 
-  ierr = VecLoad(_mu, viewer);                                          CHKERRQ(ierr);
-  ierr = VecLoad(_rho, viewer);                                         CHKERRQ(ierr);
+  ierr = loadKept(_mu, viewer, "muVals", _inputDir + "momBal_mu"); CHKERRQ(ierr);
+  ierr = loadKept(_rho, viewer, "rhoVals", _inputDir + "momBal_rho"); CHKERRQ(ierr);
   ierr = VecLoad(_cs, viewer);                                          CHKERRQ(ierr);
 
   ierr = VecLoad(_surfDisp,viewer);                                     CHKERRQ(ierr);

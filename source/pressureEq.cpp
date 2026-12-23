@@ -2426,10 +2426,10 @@ PetscErrorCode PressureEq::loadCheckpoint()
   ierr = VecLoad(_k_slip, viewer);                                      CHKERRQ(ierr);
   ierr = VecLoad(_k_press, viewer);                                     CHKERRQ(ierr);
 
-  ierr = VecLoad(_n_p, viewer);                                         CHKERRQ(ierr);
-  ierr = VecLoad(_beta_p, viewer);                                      CHKERRQ(ierr);
-  ierr = VecLoad(_eta_p, viewer);                                       CHKERRQ(ierr);
-  ierr = VecLoad(_rho_f, viewer);                                       CHKERRQ(ierr);
+  ierr = loadKept(_n_p, viewer, "n_pVals", ""); CHKERRQ(ierr);
+  ierr = loadKept(_beta_p, viewer, "beta_pVals", ""); CHKERRQ(ierr);
+  ierr = loadKept(_eta_p, viewer, "eta_pVals", ""); CHKERRQ(ierr);
+  ierr = loadKept(_rho_f, viewer, "rho_fVals", ""); CHKERRQ(ierr);
 
   ierr = PetscViewerHDF5PopGroup(viewer);                               CHKERRQ(ierr);
 
