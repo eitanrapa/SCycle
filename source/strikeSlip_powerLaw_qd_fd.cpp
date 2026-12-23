@@ -1519,6 +1519,9 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::prepare_qd2fd()
   VecCopy(_fault_qd->_slip,_varFDPrev["slip"]);
   VecCopy(_fault_qd->_psi,_varFDPrev["psi"]);
   VecCopy(_material->_u,_varFDPrev["u"]);
+  // the stress and slip that belong to this displacement, about which the waves are computed (u0 below)
+  ierr = VecCopy(_fault_qd->_tauQSP,_fault_fd->_tau0); CHKERRQ(ierr);
+  ierr = VecCopy(_fault_qd->_slip,_fault_fd->_slip0); CHKERRQ(ierr);
   if (_evolveTemperature == 1) { VecCopy(_varIm["Temp"], _varFDPrev["Temp"]); } // if evolving temperature (Temp is only integrated then)
 
   // take 1 quasidynamic time step to compute variables at time n
@@ -1542,9 +1545,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::prepare_qd2fd()
   ierr = VecCopy(_fault_qd->_psi,       _fault_fd->_psi); CHKERRQ(ierr);
   ierr = VecCopy(_fault_qd->_slipVel,   _fault_fd->_slipVel); CHKERRQ(ierr);
   ierr = VecCopy(_fault_qd->_slip,      _fault_fd->_slip); CHKERRQ(ierr);
-  ierr = VecCopy(_fault_qd->_slip,      _fault_fd->_slip0); CHKERRQ(ierr);
   ierr = VecCopy(_fault_qd->_strength,  _fault_fd->_strength); CHKERRQ(ierr);
-  ierr = VecCopy(_fault_qd->_strength,  _fault_fd->_tau0); CHKERRQ(ierr);
   ierr = VecCopy(_fault_qd->_tauP,      _fault_fd->_tauP); CHKERRQ(ierr);
   ierr = VecCopy(_fault_qd->_tauQSP,    _fault_fd->_tauQSP); CHKERRQ(ierr);
   if (_fault_qd->_stateLaw.compare("flashHeating") == 0) {
