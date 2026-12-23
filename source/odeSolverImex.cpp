@@ -533,6 +533,10 @@ PetscErrorCode RK32_WBE::writeCheckpoint(PetscViewer &viewer)
   ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "deltaT", PETSC_SCALAR, &_newDeltaT); CHKERRQ(ierr);
   ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "maxDeltaT", PETSC_SCALAR, &_maxDeltaT); CHKERRQ(ierr); // the bound in force, set by the mediator's timeMonitor
   ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "totErr", PETSC_SCALAR, &_totErr);    CHKERRQ(ierr);
+  ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "numRejectedSteps", PETSC_INT, &_numRejectedSteps); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "numMinSteps", PETSC_INT, &_numMinSteps); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "numMaxSteps", PETSC_INT, &_numMaxSteps); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "numInaccurateSteps", PETSC_INT, &_numInaccurateSteps); CHKERRQ(ierr);
   ierr = PetscViewerHDF5PopGroup(viewer); CHKERRQ(ierr);
   VecDestroy(&temp);
 
@@ -569,6 +573,12 @@ PetscErrorCode RK32_WBE::loadCheckpoint(const std::string inputDir)
   ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "deltaT", PETSC_SCALAR, NULL, &_newDeltaT); CHKERRQ(ierr);
   { // the step bound in force when the checkpoint was written: the next step proposal uses it, before the
     // mediator's timeMonitor sets a new one (older checkpoints lack it and keep the input maxDeltaT)
+    // the counts of the summary go on over restarts (0 in checkpoints without them)
+    const PetscInt none = 0;
+    ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "numRejectedSteps", PETSC_INT, &none, &_numRejectedSteps); CHKERRQ(ierr);
+    ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "numMinSteps", PETSC_INT, &none, &_numMinSteps); CHKERRQ(ierr);
+    ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "numMaxSteps", PETSC_INT, &none, &_numMaxSteps); CHKERRQ(ierr);
+    ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "numInaccurateSteps", PETSC_INT, &none, &_numInaccurateSteps); CHKERRQ(ierr);
     const PetscScalar maxDeltaT0 = _maxDeltaT;
     ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "maxDeltaT", PETSC_SCALAR, &maxDeltaT0, &_maxDeltaT); CHKERRQ(ierr);
     _maxDeltaT = min(_maxDeltaT,maxDeltaT0);                 // an input that lowers it holds from the first step
@@ -1201,6 +1211,10 @@ PetscErrorCode RK43_WBE::writeCheckpoint(PetscViewer &viewer)
   ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "deltaT", PETSC_SCALAR, &_newDeltaT); CHKERRQ(ierr);
   ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "maxDeltaT", PETSC_SCALAR, &_maxDeltaT); CHKERRQ(ierr); // the bound in force, set by the mediator's timeMonitor
   ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "totErr", PETSC_SCALAR, &_totErr);    CHKERRQ(ierr);
+  ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "numRejectedSteps", PETSC_INT, &_numRejectedSteps); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "numMinSteps", PETSC_INT, &_numMinSteps); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "numMaxSteps", PETSC_INT, &_numMaxSteps); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5WriteAttribute(viewer, "odeSolver_chkpt_data", "numInaccurateSteps", PETSC_INT, &_numInaccurateSteps); CHKERRQ(ierr);
   ierr = PetscViewerHDF5PopGroup(viewer); CHKERRQ(ierr);
   VecDestroy(&temp);
 
@@ -1237,6 +1251,12 @@ PetscErrorCode RK43_WBE::loadCheckpoint(const std::string inputDir)
   ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "deltaT", PETSC_SCALAR, NULL, &_newDeltaT); CHKERRQ(ierr);
   { // the step bound in force when the checkpoint was written: the next step proposal uses it, before the
     // mediator's timeMonitor sets a new one (older checkpoints lack it and keep the input maxDeltaT)
+    // the counts of the summary go on over restarts (0 in checkpoints without them)
+    const PetscInt none = 0;
+    ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "numRejectedSteps", PETSC_INT, &none, &_numRejectedSteps); CHKERRQ(ierr);
+    ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "numMinSteps", PETSC_INT, &none, &_numMinSteps); CHKERRQ(ierr);
+    ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "numMaxSteps", PETSC_INT, &none, &_numMaxSteps); CHKERRQ(ierr);
+    ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "numInaccurateSteps", PETSC_INT, &none, &_numInaccurateSteps); CHKERRQ(ierr);
     const PetscScalar maxDeltaT0 = _maxDeltaT;
     ierr = PetscViewerHDF5ReadAttribute(viewer, "odeSolver_chkpt_data", "maxDeltaT", PETSC_SCALAR, &maxDeltaT0, &_maxDeltaT); CHKERRQ(ierr);
     _maxDeltaT = min(_maxDeltaT,maxDeltaT0);                 // an input that lowers it holds from the first step
