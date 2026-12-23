@@ -17,7 +17,7 @@ StrikeSlip_PowerLaw_qd_fd::StrikeSlip_PowerLaw_qd_fd(Domain&D)
   _deltaT(1e-3),_deltaT_fd(-1),_CFL(0.5),
   _ay(NULL),_Fhat(NULL),_alphay(NULL),
   _inDynamic(false),_allowed(false), _trigger_qd2fd(1e-3), _trigger_fd2qd(1e-3),
-  _limit_qd(10*_vL), _limit_fd(1e-1),_limit_stride_fd(1e-2),
+  _limit_qd(-1), _limit_fd(1e-1),_limit_stride_fd(1e-2),
   _JjSSVec(NULL),
   _fss_T(0.15),_fss_EffVisc(0.2),_fss_grainSize(0.2),_gss_t(1e-10),
   _SS_index(0),_maxSSIts_effVisc(50),_maxSSIts_tot(100),
@@ -304,6 +304,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::checkInput()
     _limit_fd = 10 * _trigger_qd2fd;
   }
 
+  if (_limit_qd < 0) { _limit_qd = 10*_vL; } // the default, with the loading rate of the input
   if (_limit_qd > _trigger_qd2fd){
     _limit_qd = _trigger_qd2fd / 10.0;
   }

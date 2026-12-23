@@ -16,7 +16,7 @@ StrikeSlip_LinearElastic_qd_fd::StrikeSlip_LinearElastic_qd_fd(Domain&D)
     _deltaT(-1), _deltaT_fd(-1), _CFL(-1),_y(&D._y),_z(&D._z),_Req(NULL),
     _inDynamic(false),_allowed(false),
     _trigger_qd2fd(1e-3), _trigger_fd2qd(1e-3),
-    _limit_qd(10*_vL), _limit_fd(1e-1),_limit_stride_fd(-1),_u0(NULL),
+    _limit_qd(-1), _limit_fd(1e-1),_limit_stride_fd(-1),_u0(NULL),
     _timeIntegrator("RK43"),_timeControlType("PID"),
     _stride1D(10),_stride2D(10),_strideChkpt_qd(1e4), _strideChkpt_fd(1e4),
     _stride1D_qd(10),_stride2D_qd(10),_stride1D_fd(10),
@@ -321,6 +321,7 @@ PetscErrorCode StrikeSlip_LinearElastic_qd_fd::checkInput()
     _limit_fd = 10 * _trigger_qd2fd;
   }
 
+  if (_limit_qd < 0) { _limit_qd = 10*_vL; } // the default, with the loading rate of the input
   if (_limit_qd > _trigger_qd2fd){
     _limit_qd = _trigger_qd2fd / 10.0;
   }
