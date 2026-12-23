@@ -1373,6 +1373,7 @@ PetscErrorCode PressureEq::dk_dt(const PetscScalar time, const map<string, Vec> 
   VecCopy(dvarEx.find(_slipKey)->second, vel_abs);
   ierr = VecAbs(vel_abs);
   Vec dk = dvarEx[_kKey];
+  VecSet(dk, 0.0); // FEuler does not clear the rates between steps
 
   // dk_dt = - |V|/L * (k - kmax) - 1/T * (k - kmin)
   Vec tmp;
