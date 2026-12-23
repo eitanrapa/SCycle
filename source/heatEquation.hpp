@@ -50,6 +50,7 @@ public:
   PetscInt             _Nz_lab; // # of points to LAB depth (must be <= Nz)
   const PetscScalar    _Ly,_Lz,_dy,_dz;
   PetscScalar          _Lz_lab; // depth of LAB (must be <= Lz)
+  PetscScalar          _zLab;   // depth of the last grid row of the lithosphere, _Nz_lab - 1 (at most _Lz_lab)
   Vec                 *_y,*_z; // to handle variable grid spacing
   string               _heatEquationType;
   int                  _isMMS;
@@ -130,6 +131,7 @@ public:
   PetscErrorCode constructScatters(Vec& T, Vec& T_l);
   PetscErrorCode constructMapV();
   PetscErrorCode normalizeGw(); // the boundary fault's kernel: half the fault's work at every depth, on the grid
+  PetscErrorCode locateLithosphere(); // _Nz_lab and _zLab, from the depth of the LAB and the grid
   PetscErrorCode computeInitialSteadyStateTemp();
   PetscErrorCode setUpSteadyStateProblem();
   PetscErrorCode setUpTransientProblem();

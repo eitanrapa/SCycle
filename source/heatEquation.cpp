@@ -6,7 +6,7 @@ using namespace std;
 
 HeatEquation::HeatEquation(Domain& D)
 : _D(&D),_order(D._order),_Ny(D._Ny),_Nz(D._Nz),_Nz_lab(D._Nz),
-  _Ly(D._Ly),_Lz(D._Lz),_dy(D._dq),_dz(D._dr),_Lz_lab(D._Lz),_y(&D._y),_z(&D._z),
+  _Ly(D._Ly),_Lz(D._Lz),_dy(D._dq),_dz(D._dr),_Lz_lab(D._Lz),_zLab(D._Lz),_y(&D._y),_z(&D._z),
   _heatEquationType("transient"),_isMMS(D._isMMS),_loadICs(0),
   _file(D._file),_inputDir(D._inputDir),_outputDir(D._outputDir),_delim(D._delim),
   _kTz_z0(NULL),_kTz(NULL),_maxdTVec(NULL),
@@ -607,6 +607,39 @@ PetscErrorCode HeatEquation::normalizeGw()
 }
 
 
+// The radiogenic geotherm is solved for in the lithosphere only, on the grid rows down to its base, TDepths[1] when the
+// geotherm has three or four points and the bottom of the domain when it has two. Nz_lab, the number of those rows, follows
+// from the grid: an Nz_lab made for another grid would put the temperature of the base at a wrong depth.
+PetscErrorCode HeatEquation::locateLithosphere()
+{
+  PetscErrorCode ierr = 0;
+  const PetscInt given = _Nz_lab;
+  PetscInt lo, hi, rows = 0;
+  PetscReal deepest = 0;
+  const PetscScalar *z;
+  ierr = VecGetOwnershipRange(_D->_y0,&lo,&hi); CHKERRQ(ierr);          // z along the left boundary
+  ierr = VecGetArrayRead(_D->_y0,&z); CHKERRQ(ierr);
+  for (PetscInt i = 0; i < hi - lo; i++) {
+    if (z[i] <= _Lz_lab*(1.0 + 1e-9)) { rows++; deepest = PetscMax(deepest,z[i]); }
+  }
+  ierr = VecRestoreArrayRead(_D->_y0,&z); CHKERRQ(ierr);
+  ierr = MPI_Allreduce(&rows,&_Nz_lab,1,MPIU_INT,MPI_SUM,PETSC_COMM_WORLD); CHKERRQ(ierr);
+  ierr = MPI_Allreduce(&deepest,&_zLab,1,MPIU_REAL,MPI_MAX,PETSC_COMM_WORLD); CHKERRQ(ierr);
+  if (_Lz_lab - _zLab < 1e-9*_Lz_lab) { _zLab = _Lz_lab; }              // a row at the base itself, up to round-off
+  if (given != _Nz && given != _Nz_lab) {
+    PetscPrintf(PETSC_COMM_WORLD,"Note: Nz_lab = %i does not fit this grid: %i rows lie above the base of the lithosphere at %g km (the last at %g km),\n"
+      "      and these are used.\n",(int) given,(int) _Nz_lab,_Lz_lab,_zLab);
+  }
+  const PetscInt least = (_order == 4) ? 9 : 3;                        // the operators need as many
+  if (_Nz_lab < least) {
+    PetscPrintf(PETSC_COMM_WORLD,"Error: the geotherm with radiogenic heat needs at least %i grid rows above the base of the lithosphere (TDepths[1] = %g km); here are %i.\n",
+      (int) least,_Lz_lab,(int) _Nz_lab);
+    assert(0);
+  }
+  return ierr;
+}
+
+
 // compute 1D steady-state geotherm in thelithosphere, optionally
 // including radioactive decay as a heat source
 PetscErrorCode HeatEquation::computeInitialSteadyStateTemp()
@@ -637,6 +670,8 @@ PetscErrorCode HeatEquation::computeInitialSteadyStateTemp()
   }
 
   // otherwise:
+  ierr = locateLithosphere(); CHKERRQ(ierr);
+
   // boundary conditions
   Vec bcT,bcB;
   ierr = VecCreate(PETSC_COMM_WORLD,&bcT); CHKERRQ(ierr);
@@ -645,7 +680,7 @@ PetscErrorCode HeatEquation::computeInitialSteadyStateTemp()
   VecDuplicate(bcT,&bcB);
   PetscScalar bcTval = (_TVals[1] - _TVals[0])/(_TDepths[1]-_TDepths[0]) * (0-_TDepths[0]) + _TVals[0];
   VecSet(bcT,bcTval);
-  PetscScalar bcBval = (_TVals[1] - _TVals[0])/(_TDepths[1]-_TDepths[0]) * (_Lz_lab-_TDepths[0]) + _TVals[0];
+  PetscScalar bcBval = (_TVals[1] - _TVals[0])/(_TDepths[1]-_TDepths[0]) * (_zLab-_TDepths[0]) + _TVals[0]; // at the last row
   VecSet(bcB,bcBval);
 
 
@@ -677,7 +712,7 @@ PetscErrorCode HeatEquation::computeInitialSteadyStateTemp()
   // create SBP operators, 1D in z-direction only, only in lithosphere
   SbpOps* sbp;
   if (_D->_gridSpacingType.compare("constantGridSpacing")==0) {
-    sbp = new SbpOps_m_constGrid(_order,_Ny,_Nz_lab,_Ly,_Lz,k);
+    sbp = new SbpOps_m_constGrid(_order,_Ny,_Nz_lab,_Ly,_zLab,k); // spacing zLab/(Nz_lab - 1), the grid's
   }
   else if (_D->_gridSpacingType.compare("variableGridSpacing")==0) {
     sbp = new SbpOps_m_varGrid(_order,_Ny,_Nz_lab,_Ly,_Lz,k);
@@ -748,23 +783,26 @@ PetscErrorCode HeatEquation::computeInitialSteadyStateTemp()
   VecDestroy(&bcB);
 
 
-  // now overwrite Tamb(z>=LAB) with mantle adiabat
-  if (_Nz_lab < _Nz && _Lz_lab < _Lz && _TVals.size() > 3) {
-    int len = _TVals.size();
-    PetscScalar a = (_TVals[len-1] - _TVals[len-2])/(_TDepths[len-1]-_TDepths[len-2]); // adiabat slope
-    PetscScalar const *zz;
+  // below the lithosphere the given profile holds: the mantle adiabat of TVals = [T0 T_lab (T_lab) TN]
+  if (_TVals.size() > 2) {
+    Vec profile;
+    ierr = VecDuplicate(_Tamb,&profile); CHKERRQ(ierr);
+    ierr = setVec(profile,*_z,_TVals,_TDepths); CHKERRQ(ierr);
+    PetscScalar const *zz,*prof;
     PetscScalar *Tamb;
-    PetscInt Ii,Istart,Iend;
+    PetscInt Istart,Iend;
     VecGetOwnershipRange(_T,&Istart,&Iend);
     VecGetArrayRead(*_z,&zz);
+    VecGetArrayRead(profile,&prof);
     VecGetArray(_Tamb,&Tamb);
-    PetscInt Jj = 0;
-    for (Ii=Istart;Ii<Iend;Ii++) {
-      if (zz[Jj] >= _Lz_lab) { Tamb[Jj] = a * (zz[Jj]-_TDepths[len-2]) + _TVals[len-2]; }
-      Jj++;
+    for (PetscInt Ii=Istart;Ii<Iend;Ii++) {
+      const PetscInt Jj = Ii - Istart;
+      if (Ii % _Nz >= _Nz_lab || zz[Jj] >= _Lz_lab) { Tamb[Jj] = prof[Jj]; }
     }
     VecRestoreArrayRead(*_z,&zz);
+    VecRestoreArrayRead(profile,&prof);
     VecRestoreArray(_Tamb,&Tamb);
+    ierr = VecDestroy(&profile); CHKERRQ(ierr);
   }
 
   // update _T, _dT
