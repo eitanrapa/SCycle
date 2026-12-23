@@ -1080,11 +1080,7 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::loadCheckpointSS()
 
   PetscViewer viewer;
 
-  string fileName = _outputDir + "data_steadyState.h5";
-  ierr = PetscViewerHDF5Open(PETSC_COMM_WORLD, fileName.c_str(), FILE_MODE_READ, &viewer);CHKERRQ(ierr);
-
-  ierr = PetscViewerFileSetMode(viewer,FILE_MODE_READ);                 CHKERRQ(ierr);
-  ierr = PetscViewerHDF5PushTimestepping(viewer);                       CHKERRQ(ierr);
+  ierr = openLastSteadyState(_outputDir,viewer); CHKERRQ(ierr);
   ierr = PetscViewerHDF5PushGroup(viewer, "/steadyState");              CHKERRQ(ierr);
   ierr = VecLoad(_JjSSVec, viewer);                                     CHKERRQ(ierr);
   ierr = PetscViewerHDF5ReadAttribute(viewer, "SS_index", "SS_index", PETSC_INT, NULL, &_SS_index); CHKERRQ(ierr);
@@ -1752,15 +1748,22 @@ PetscErrorCode StrikeSlip_PowerLaw_qd::integrateSS()
     _SS_index++;
   }
 
+  // a restart first finishes the iteration it read: the file is written before that iteration's transient
+  bool resumed = _D->_restartFromChkptSS && _SS_index > 1;
+  if (resumed) { _SS_index--; }
+
   // iterate to converge to steady-state solution
   while (_SS_index < _maxSSIts_tot) {
     PetscPrintf(PETSC_COMM_WORLD,"Jj = %i\n",_SS_index);
 
-    // iterate to find effective viscosity etc
-    solveSSViscoelasticProblem(_SS_index);
+    if (!resumed) {
+      // iterate to find effective viscosity etc
+      solveSSViscoelasticProblem(_SS_index);
 
-    // save current state
-    writeSS(_SS_index);
+      // save current state
+      writeSS(_SS_index);
+    }
+    resumed = false;
 
     // brute force time integrate for steady-state shear stress the fault
     solveSStau(_SS_index);

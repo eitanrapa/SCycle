@@ -1461,9 +1461,7 @@ PetscErrorCode Fault_qd::loadCheckpointSS()
 
   PetscViewerDestroy(&viewer);
 
-  fileName = _outputDir + "data_steadyState.h5";
-  ierr = PetscViewerHDF5Open(PETSC_COMM_WORLD, fileName.c_str(), FILE_MODE_READ, &viewer);CHKERRQ(ierr);
-  ierr = PetscViewerHDF5PushTimestepping(viewer);                       CHKERRQ(ierr);
+  ierr = openLastSteadyState(_outputDir,viewer); CHKERRQ(ierr);
   ierr = PetscViewerHDF5PushGroup(viewer, group().c_str());                    CHKERRQ(ierr);
   ierr = VecLoad(_slip, viewer);                                        CHKERRQ(ierr);
   ierr = VecLoad(_slipVel, viewer);                                     CHKERRQ(ierr);
@@ -2263,9 +2261,7 @@ PetscErrorCode Fault_fd::loadCheckpointSS()
 
   PetscViewerDestroy(&viewer);
 
-  fileName = _outputDir + "data_steadyState.h5";
-  ierr = PetscViewerHDF5Open(PETSC_COMM_WORLD, fileName.c_str(), FILE_MODE_READ, &viewer);CHKERRQ(ierr);
-  ierr = PetscViewerHDF5PushTimestepping(viewer);                       CHKERRQ(ierr);
+  ierr = openLastSteadyState(_outputDir,viewer); CHKERRQ(ierr);
   ierr = PetscViewerHDF5PushGroup(viewer, group().c_str());                 CHKERRQ(ierr);
   ierr = VecLoad(_slip, viewer);                                      CHKERRQ(ierr);
   ierr = VecLoad(_slipVel, viewer);                                   CHKERRQ(ierr);

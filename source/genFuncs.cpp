@@ -694,6 +694,23 @@ PetscErrorCode setVec(Vec& vec, const Vec& coord, vector<double>& vals,vector<do
 
 
 
+// Opens data_steadyState.h5 for reading at its last iteration (the fields are saved once per iteration, and a load
+// takes the first one unless told otherwise)
+PetscErrorCode openLastSteadyState(const string& outputDir, PetscViewer& viewer)
+{
+  PetscErrorCode ierr = 0;
+  const string fileName = outputDir + "data_steadyState.h5";
+  ierr = PetscViewerHDF5Open(PETSC_COMM_WORLD,fileName.c_str(),FILE_MODE_READ,&viewer); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5PushTimestepping(viewer); CHKERRQ(ierr);
+  PetscInt last = 0;
+  ierr = PetscViewerHDF5PushGroup(viewer,"/steadyState"); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5ReadAttribute(viewer,"SS_index","SS_index",PETSC_INT,NULL,&last); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5PopGroup(viewer); CHKERRQ(ierr);
+  ierr = PetscViewerHDF5SetTimestep(viewer,last); CHKERRQ(ierr);
+  return ierr;
+}
+
+
 PetscErrorCode mapToVec(Vec& vec, double(*func)(double,double), const Vec& yV, const double t)
 {
   PetscErrorCode ierr = 0;

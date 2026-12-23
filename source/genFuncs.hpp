@@ -136,6 +136,7 @@ double MMS_test(double y,double z);
 PetscErrorCode setVec(Vec& vec, const Vec& coord, vector<double>& vals,vector<double>& depths);
 
 // map to vector
+PetscErrorCode openLastSteadyState(const std::string& outputDir, PetscViewer& viewer); // data_steadyState.h5 at its last iteration
 PetscErrorCode mapToVec(Vec& vec, double(*func)(double),const Vec& yV);
 PetscErrorCode mapToVec(Vec& vec, double(*func)(double,double), const Vec& yV, const double t);
 PetscErrorCode mapToVec(Vec& vec, double(*func)(double,double,double), const Vec& yV,const Vec& zV, const double t);

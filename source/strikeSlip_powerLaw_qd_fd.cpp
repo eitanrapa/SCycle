@@ -1113,15 +1113,9 @@ PetscErrorCode StrikeSlip_PowerLaw_qd_fd::loadCheckpointSS()
     PetscPrintf(PETSC_COMM_WORLD,"Starting %s in %s\n",funcName.c_str(),FILENAME);
   #endif
 
-  string fileName = _outputDir + "data_steadyState.h5";
-
   // load saved checkpoint data
   PetscViewer viewer;
-
-  ierr = PetscViewerHDF5Open(PETSC_COMM_WORLD, fileName.c_str(), FILE_MODE_READ, &viewer);CHKERRQ(ierr);
-
-  ierr = PetscViewerFileSetMode(viewer,FILE_MODE_READ);                 CHKERRQ(ierr);
-  ierr = PetscViewerHDF5PushTimestepping(viewer);                       CHKERRQ(ierr);
+  ierr = openLastSteadyState(_outputDir,viewer); CHKERRQ(ierr);
   ierr = PetscViewerHDF5PushGroup(viewer, "/steadyState");              CHKERRQ(ierr);
   ierr = VecLoad(_JjSSVec, viewer);                                     CHKERRQ(ierr);
   ierr = PetscViewerHDF5ReadAttribute(viewer, "SS_index", "SS_index", PETSC_INT, NULL, &_SS_index); CHKERRQ(ierr);
