@@ -537,6 +537,15 @@ PetscErrorCode LinearElastic::loadCheckpoint()
   ierr = VecLoad(_bcL,viewer);                                          CHKERRQ(ierr);
   ierr = VecLoad(_bcR,viewer);                                          CHKERRQ(ierr);
   ierr = VecLoad(_bcRShift,viewer);                                     CHKERRQ(ierr);
+  { // the displacements at which remoteLoading holds the top and the bottom (missing in older checkpoints)
+    PetscBool saved = PETSC_FALSE;
+    ierr = PetscViewerHDF5HasDataset(viewer,"bcTShift",&saved); CHKERRQ(ierr);
+    if (saved) { ierr = VecLoad(_bcTShift,viewer); CHKERRQ(ierr); ierr = VecLoad(_bcBShift,viewer); CHKERRQ(ierr); }
+    else if (_bcTType == "Dirichlet" || _bcBType == "Dirichlet") {
+      PetscPrintf(PETSC_COMM_WORLD,"Error: this checkpoint lacks the displacement of the held top or bottom boundary; start the run again.\n");
+      assert(0);
+    }
+  }
   ierr = VecLoad(_bcB,viewer);                                          CHKERRQ(ierr);
   ierr = VecLoad(_bcT,viewer);                                          CHKERRQ(ierr);
 
@@ -939,6 +948,8 @@ PetscErrorCode LinearElastic::writeCheckpoint(PetscViewer& viewer)
   ierr = VecView(_bcL,viewer);                                          CHKERRQ(ierr);
   ierr = VecView(_bcR,viewer);                                          CHKERRQ(ierr);
   ierr = VecView(_bcRShift,viewer);                                     CHKERRQ(ierr);
+  ierr = VecView(_bcTShift,viewer);                                     CHKERRQ(ierr);
+  ierr = VecView(_bcBShift,viewer);                                     CHKERRQ(ierr);
   ierr = VecView(_bcB,viewer);                                          CHKERRQ(ierr);
   ierr = VecView(_bcT,viewer);                                          CHKERRQ(ierr);
 
