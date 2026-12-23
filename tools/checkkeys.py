@@ -16,7 +16,10 @@ Interior faults: for each name in interiorFaults = [...], the keys <name>_y and
 <name>_<key> (for any key above) are accepted. Bulk state fields (hard_, ...): their common
 keys, built at run time from the prefix, are added from each field's constructor.
 
-Usage: tools/checkkeys.py file.in [file.in ...]   (exit status 1 if any are unknown)
+A key given twice is listed with its lines: SCycle uses the last one. (Lists were joined until December 2026, so an older
+binary, such as bin/main of a batch, reads a repeated list as one long list.)
+
+Usage: tools/checkkeys.py file.in [file.in ...]   (exit status 1 if any are unknown or a list is given twice)
 """
 import os, re, sys
 
@@ -63,6 +66,7 @@ def interior_faults(path):
 status = 0
 for path in sys.argv[1:]:
     unknown = []
+    seen = {}
     faults = interior_faults(path)
     with open(path) as f:
         for n, line in enumerate(f, 1):
@@ -70,6 +74,7 @@ for path in sys.argv[1:]:
             if ' = ' not in line or line[0].isspace():
                 continue
             key = line.split(' = ')[0].strip()
+            seen.setdefault(key, []).append((n, line.split(' = ', 1)[1].strip()))
             # an interior fault <name> reads <name>_y and <name>_<key> for any key a fault reads
             # (the check accepts any known key there)
             for name in faults:
@@ -85,4 +90,9 @@ for path in sys.argv[1:]:
             print('  line %d: %s' % (n, key))
     else:
         print('%s: all keys are read by SCycle' % path)
+    for key, uses in sorted(seen.items(), key=lambda kv: kv[1][0]):
+        if len(uses) > 1 and len(set(v for _, v in uses)) > 1:
+            lists = any(v.startswith('[') for _, v in uses)
+            status = 1 if lists else status
+            print('  %s is given %d times with different values (lines %s): the last counts' % (key, len(uses), ', '.join(str(n) for n, _ in uses)))
 sys.exit(status)
