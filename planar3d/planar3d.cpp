@@ -14,7 +14,8 @@
  * the exterior slips after the fault itself with the time constant exteriorTime, so nothing fixes how the faults share the motion: beyond the ends every depth after the
  * fault's mean slip at that depth (exteriorByDepth = 0: all of it after the mean of the whole fault, which pushes at the locked ends of a fault whose root creeps), below
  * after the mean of the whole fault. Two plates, plateWidth across together, move past each other at plateRate and are strained by what the exteriors do not take up. Faults
- * at an angle to the plates also move them together or apart, which loads the normal stress; it relaxes with the time constant relaxNormal (0: never).
+ * at an angle to the plates also move them together or apart. The stress P across the plates that this builds up squeezes or opens the faults and, on a fault at an angle, also
+ * drives it or holds it back. The crust yields: P, and the normal stress on the faults, relax with the time constant relaxNormal (0: never).
  *
  * Usage: planar3d run.in transfer [friction]     what every earthquake so far did to the stress on the other faults (see transfer())
  *        planar3d run.in          keys: README.md; per-cell fields are written by make_input.py. SIGTERM or Ctrl-C: finish the step, write a checkpoint, stop;
@@ -76,15 +77,15 @@ struct Model
   std::vector<int> owner, root, rootOf;                    // fault of a cell; index among the root cells (-1: none), and back
   vec Gb, avg; int avgHalf = 0;                            // creep coefficient of each point across the root times its width; weights of the strain-rate average
   double dy = 0; long evaluations = 0; mutable std::vector<double> V, Vc, U, T, S;
-  // offsets in the state vector: psi, tau, sig, slip, then the exterior slip of each fault, C, Phi
-  int oPsi, oTau, oSig, oSlip, oExt, oC, oPhi, size;
+  // offsets in the state vector: psi, tau, sig, slip, then the exterior slip of each row and fault, P, C, Phi
+  int oPsi, oTau, oSig, oSlip, oExt, oP, oC, oPhi, size;
 
   // Rows much taller than the cells are long: groups of cells along strike, about as long as the row is tall, move as one. Narrow cells in the weak rock
   // at depth would otherwise dictate the time step.
   struct Group { int first, n; }; std::vector<Group> groups;
   void average(double *q) const { for (const Group &g : groups) { double s = 0; for (int i = 0; i < g.n; i++) s += q[g.first + i]; s /= g.n; for (int i = 0; i < g.n; i++) q[g.first + i] = s; } }
 
-  void layout() { oPsi = 0; oTau = N; oSig = 2*N; oSlip = 3*N; oExt = 4*N; oC = oExt + nRows + f.size(); oPhi = oC + (cohesive ? N : 0); size = oPhi + (fabric ? nRoot*nBand : 0); V.resize(N); Vc.assign(N, 0.); U.resize(N); T.resize(N); S.resize(N); }
+  void layout() { oPsi = 0; oTau = N; oSig = 2*N; oSlip = 3*N; oExt = 4*N; oP = oExt + nRows + f.size(); oC = oP + 1; oPhi = oC + (cohesive ? N : 0); size = oPhi + (fabric ? nRoot*nBand : 0); V.resize(N); Vc.assign(N, 0.); U.resize(N); T.resize(N); S.resize(N); }
 
   void rates(const vec &y, vec &d)
   {
@@ -110,16 +111,17 @@ struct Model
         Vc[i] = v; } });
 
     // the exteriors, and the plates between them
-    double Sxy = 0, Syy = 0;
+    double Sxy = 0, Syy = 0, Pyy = 0;                      // rates of the plates' stress; Pyy: that across them with the yielding, which the shear stress feels (in the normal stress it is in its own term)
     if (plates) { double along = 0, across = 0;
       for (int k = 0; k < nf; k++) { double all = 0; const int nx = f[k].nx, nz = f[k].nz, b = nRows + k; auto rate = [&](double now, int e) { return extTime > 0 ? (now - y[oExt + e])/extTime : now; };   // now: slip, or its rate where the exterior follows at once
         for (int r = 0; r < nz; r++) { const int o = f[k].first + r*nx; double m = 0; if (extTime > 0) for (int i = o; i < o + nx; i++) m += y[oSlip + i]; else for (int i = o; i < o + nx; i++) m += V[i] + Vc[i]; all += area[o]*m; ve[firstRow[k] + r] = rate(m/nx, firstRow[k] + r); }
         ve[b] = rate(all/total[k], b); if (!byDepth) for (int r = 0; r < nz; r++) ve[firstRow[k] + r] = ve[b];
         along += ve[b]*f[k].t[0]; across += ve[b]*f[k].t[1]; }
       std::copy(ve.begin(), ve.end(), &d[oExt]);
-      Sxy = el.mu*(plate - along)/width; Syy = -2*el.mu/(1 - el.nu)*across/width; }                   // GPa m/km = MPa; no strain along the plates, free top and base
+      Sxy = el.mu*(plate - along)/width; Syy = -2*el.mu/(1 - el.nu)*across/width; Pyy = relax > 0 ? Syy - y[oP]/relax : Syy; }                   // GPa m/km = MPa; no strain along the plates, free top and base
     else std::copy(ve.begin(), ve.end(), &d[oExt]);
 
+    d[oP] = Pyy;
     // The whole plane of a fault sliding at the rate below it: no stress. To that add rows without end at the rest of the exterior's rate, and in the rectangle what is left.
     parfor(N, [&](int p, int q) { for (int i = p; i < q; i++) { U[i] = V[i] + Vc[i] - ve[rowOf[i]]; T[i] = S[i] = 0; } });
     const bool rows = plates && byDepth; std::vector<vec> R(nf); if (rows) for (int k = 0; k < nf; k++) for (int r = 0; r < f[k].nz; r++) R[k].push_back(ve[firstRow[k] + r] - ve[nRows + k]);
@@ -131,7 +133,7 @@ struct Model
     parfor(N, [&](int p, int q) { double e[256];
       for (int i0 = p; i0 < q; i0 += 256) { const int n = std::min(256, q - i0); for (int k = 0; k < n; k++) e[k] = (f0 - psi[i0+k])/b[i0+k]; vexp(e, n);
         for (int k = 0; k < n; k++) { const int i = i0 + k; const Fault &g = f[owner[i]];
-          const double lt = g.t[0]*(Syy*el.nu*g.n[0] + Sxy*g.n[1]) + g.t[1]*(Sxy*g.n[0] + Syy*g.n[1]), ln = -(g.n[0]*(Syy*el.nu*g.n[0] + Sxy*g.n[1]) + g.n[1]*(Sxy*g.n[0] + Syy*g.n[1]));
+          const double lt = g.t[0]*(Pyy*el.nu*g.n[0] + Sxy*g.n[1]) + g.t[1]*(Sxy*g.n[0] + Pyy*g.n[1]), ln = -(g.n[0]*(Syy*el.nu*g.n[0] + Sxy*g.n[1]) + g.n[1]*(Sxy*g.n[0] + Syy*g.n[1]));
           const double dp = b[i]*v0/Dc[i]*(e[k] - fabs(V[i])/v0), ds = S[i] + ln - (relax > 0 ? (sig[i] - sig0[i])/relax : 0); double x = tau[i], dC = 0;
           if (cohesive) { const double C = y[oC + i]; dC = (Cmax[i] - C)/healT - C*fabs(V[i])/healD; d[oC + i] = dC; x = x > C ? x - C : x < -C ? x + C : 0; }
           d[oPsi + i] = dp; d[oSig + i] = ds; d[oSlip + i] = V[i] + Vc[i];
