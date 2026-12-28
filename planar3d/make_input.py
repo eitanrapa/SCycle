@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Inputs for planar3d (numpy only): DIR/run.in and the per-cell fields in DIR/fields.
+
+  bp5   SCEC benchmark BP5-QD: one vertical strike-slip fault, 100 x 40 km, 1-km cells (Jiang et al. 2022, JGR 127, e2021JB023519).
+        Published: an earthquake about every 235 years (230-250 between codes), ruptures of about 30 s, stress drops of about 5 MPa.
+  two   two strike-slip faults with the friction, creep law, geotherm and weak roots of SCycle's stage 5 (examples/two_faults/make_inputs.py,
+        --fading-base), --distance km apart in the middle and with strikes --angle degrees apart, half on each side of the plate motion.
+        --law null | fab10 | k2 | k5: no evolving strength; fabric with a 30-yr memory; with a 300-yr memory; that and healing cohesion.
+        --two-d: parallel faults of one cell 100,000 km long along strike, the 2D problem that test_2d solves independently.
+
+The last --end-taper km at both ends of each fault strengthen with slip rate and creep, so that ruptures stop inside. The depth grid is uniform (--dz) down to
+--zfine km and grows by --growth per row below.
+
+  python3 planar3d/make_input.py two --out data/planar3d/a15 --angle 15; planar3d/planar3d data/planar3d/a15/run.in
+"""
+import argparse, os
+import numpy as np
+
+p = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__)
+p.add_argument('case', choices=['bp5', 'two'])
+p.add_argument('--out', required=True, help='run directory')
+p.add_argument('--dx', type=float, default=None, help='cell size along strike (km; default 1 for bp5, 0.4 for two)')
+p.add_argument('--dz', type=float, default=None, help='cell size in depth, down to --zfine (km; default --dx)')
+p.add_argument('--years', type=float, default=None)
+p.add_argument('--threads', type=int, default=1)
+p.add_argument('--angle', type=float, default=15.0, help='between the strikes (degrees)')
+p.add_argument('--distance', type=float, default=20.0, help='between the middles of the two faults (km)')
+p.add_argument('--length', type=float, default=120.0, help='of each fault (km)')
+p.add_argument('--end-taper', type=float, default=10.0)
+p.add_argument('--bottom', type=float, default=60.0, help='of the roots (km)')
+p.add_argument('--zfine', type=float, default=24.0)
+p.add_argument('--growth', type=float, default=1.15)
+p.add_argument('--Dc', type=float, default=0.04, help='state evolution distance (m); SCycle has 0.02 with 0.2-km cells')
+p.add_argument('--law', choices=['null', 'fab10', 'k2', 'k5'], default='null')
+p.add_argument('--weak-bottom', type=float, default=30.0, help='bottom of the weak roots (km)')
+p.add_argument('--mantle-visc', type=float, default=1.0, help='rock below 38 km this many times more viscous at the same strain rate')
+p.add_argument('--relax', type=float, default=1000.0, help='relaxation time of the normal stress (yr; 0: never)')
+p.add_argument('--exterior', type=float, default=100.0, help='time constant with which the exterior follows each fault (yr)')
+p.add_argument('--trigger', choices=['A', 'B', 'none'], default='A', help='fault that breaks first')
+p.add_argument('--two-d', action='store_true')
+p.add_argument('--single', action='store_true', help='only fault A, along the plate motion')
+p.add_argument('--set', action='append', default=[], metavar='KEY=VALUE', help='append an input line')
+q = p.parse_args()
+if q.two_d or q.single: q.angle = 0.0   # nothing varies along strike: the faults must be parallel
+
+fields = os.path.join(q.out, 'fields'); os.makedirs(fields, exist_ok=True); lines = []
+def put(fault, name, v, shape): np.broadcast_to(np.asarray(v, dtype='<f8'), shape).astype('<f8').tofile(os.path.join(fields, '%s_%s.f64' % (fault, name)))
+f0, v0, Vp = 0.6, 1e-6, 1e-9
+def friction(a, sN, V, psi): return a*sN*np.arcsinh(V/(2*v0)*np.exp(psi/a))
+
+if q.case == 'bp5':
+    dx = q.dx or 1.0; nx, nz = int(round(100/dx)), int(round(40/dx)); ze = np.linspace(0, 40, nz + 1); x = (np.arange(nx) + .5 - .5*nx)*dx; z = .5*(ze[1:] + ze[:-1])[:, None]
+    a = np.clip(.004 + .036*np.maximum(np.abs(z - 10) - 6, np.abs(x) - 30)/2, .004, .04); b, sN = .03, 25.
+    patch = (np.abs(x + 24) < 6) & (np.abs(z - 10) < 6); psi = f0 - b*np.log(Vp/v0); s = (nz, nx)
+    for n, v in (('a', a), ('b', b), ('Dc', np.where(patch, .13, .14)), ('sN', sN), ('psi', psi), ('tau', friction(a, sN, np.where(patch, .03, Vp), psi))): put('A', n, v, s)
+    put('A', 'ze', ze, (nz + 1,))
+    lines += ['# SCEC SEAS benchmark BP5-QD', 'faults = A', 'nx = %d' % nx, 'nz = %d' % nz, 'dx = %.12g' % dx, 'mu = 32.03812032', 'nu = 0.25', 'rho = 2.67', 'loading = backslip', 'relaxNormal = 0', 'maxTime = %g' % (q.years or 1800),
+              'eventStart = 0.1', 'eventEnd = 0.1']
+else:
+    dx = q.dx or 0.4; dz = q.dz or dx; ze = list(dz*np.arange(int(round(q.zfine/dz)) + 1)); h = dz
+    while ze[-1] < q.bottom - 1e-9: h *= q.growth; ze.append(q.bottom if ze[-1] + 1.6*h > q.bottom else ze[-1] + h)
+    ze = np.array(ze); z = .5*(ze[1:] + ze[:-1])[:, None]; nz = z.size; nx = 1 if q.two_d else int(round(q.length/dx)); L = 1e5 if q.two_d else nx*dx; dx = L/nx; x = (np.arange(nx) + .5 - .5*nx)*dx; s = (nz, nx)
+    ramp = lambda u: .5*(1 - np.cos(np.pi*np.clip(u, 0, 1)))
+    a = np.interp(z, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]); b = np.interp(z, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])
+    end = 0 if q.two_d else ramp((np.abs(x) - (.5*L - q.end_taper))/(.5*q.end_taper)); a = a + end*np.maximum(b + .015 - a, 0); a, b = np.broadcast_to(a, s), np.broadcast_to(b, s)
+    T = np.interp(z, [0, 50, 500], [283.15, 1488.15, 1623.15]); creepA = 1585*np.exp(-41570/T)*q.mantle_visc**(-3*ramp((z - 33)/5)); band = ramp((z - 13)/3)*ramp((q.weak_bottom + .5 - z)/.5)
+    psi = f0 - b*np.log(Vp/v0); tau = (friction(a, 50., Vp, psi)**-4. + (3e-17/(1585*np.exp(-41570/T)))**(-4/3.))**-.25   # what the weaker of friction and the unweakened rock carries
+    for name, y0, st in (('A', 0., 0.),) if q.single else (('A', -.5*q.distance, -.5*q.angle), ('B', .5*q.distance, .5*q.angle)):
+        w = np.exp(-((z - 8)/(1.5 if q.two_d else 2.))**2 - (0 if q.two_d else ((x + .25*L)/5)**2)) if q.trigger == name else 0*z
+        for n, v in (('a', a), ('b', b), ('Dc', q.Dc), ('sN', 50.), ('tau', tau), ('psi', psi - a*w*np.log(1e-6/Vp)), ('creepA', creepA), ('band', band), ('creep', 20e3*creepA)): put(name, n, v, s)   # creep: rock 20 km wide per fault
+        if q.law == 'k5': put(name, 'Cmax', np.interp(z, [0, 11, 12, 500], [5, 5, 0, 0]), s)
+        put(name, 'ze', ze, (nz + 1,)); lines += ['%s_y0 = %.12g' % (name, y0), '%s_strike = %.12g' % (name, st)]
+    lines = (['# one fault; law %s' % q.law, 'faults = A'] if q.single else ['# two faults, strikes %g deg apart, %g km in the middle; law %s' % (q.angle, q.distance, q.law), 'faults = A B']) + lines + ['nx = %d' % nx, 'nz = %d' % nz, 'dx = %.12g' % dx, 'loading = plates', 'plateRate = %g' % Vp, 'plateWidth = 200',
+              'exteriorTime = %g' % q.exterior, 'relaxNormal = %g' % q.relax, 'maxTime = %g' % (q.years or 3000), 'bandWidth = 2', 'bandTaper = 0.5', 'bandFactor = 1000']
+    if q.law != 'null': lines += ['fabric_beta = 10', 'fabric_gammaF = %s' % ('9.45e-4' if q.law == 'fab10' else '2.3625e-3'), 'fabric_tauC = %s' % ('9.45e8' if q.law == 'fab10' else '9.45e9'), 'fabric_averageWidth = 0.1']
+    if q.law == 'k5': lines += ['cohesion_tauHeal = 3.15e10', 'cohesion_Dheal = 1']
+lines += ['fields = %s' % fields, 'outputDir = %s' % q.out, 'threads = %d' % q.threads]
+for kv in q.set:
+    k, v = kv.split('=', 1); lines = [l for l in lines if l.split(' = ')[0] != k.strip()] + ['%s = %s' % (k.strip(), v.strip())]
+open(os.path.join(q.out, 'run.in'), 'w').write('\n'.join(lines) + '\n')
+print('wrote %s/run.in: %d x %d cells per fault, %.3g km along strike, %.3g to %.3g km in depth' % (q.out, nx, nz, dx, np.diff(ze).min(), np.diff(ze).max()))

@@ -23,5 +23,6 @@ Unknown keys in an input file are ignored without a warning; `tools/checkkeys.py
 
 ## Checks and benchmarks
 
+- `planar3d/`: a separate program for earthquake cycles in 3D on flat faults at an angle, which the 2D antiplane code cannot have (`planar3d/README.md`)
 - `tools/regress.sh`, `tools/mms.in`: regression and convergence checks; `tools/compare_runs.py` compares the output of different builds by its physics.
 - `SEAS_benchmarks/BP1`: SEAS benchmark problem 1 (`createICs.py` writes its grid and initial conditions).

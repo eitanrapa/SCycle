@@ -1,0 +1,71 @@
+# planar3d
+
+Earthquake cycles on two or more flat faults of any strike and dip, in 3D. SCycle solves the antiplane problem, in which nothing
+varies along strike and all faults share one strike; this program is for faults at an angle. It takes over SCycle's friction, the
+creep law of its weak roots and its fabric and cohesion laws, and gives up the rock around the faults: the medium is elastic.
+
+Each fault is a rectangle that reaches down through the ductile crust. Its cells slide by rate-and-state friction and creep by a power
+law at the same shear stress, so the lower part of the rectangle is the fault's root. Slip on one fault changes the shear and the normal
+stress on all of them.
+
+## Build and test
+
+```bash
+make -C planar3d            # planar3d/bin/planar3d: C++17 and a BLAS (Accelerate on macOS; elsewhere e.g. LIBS="-lopenblas -lpthread")
+planar3d/run_tests.sh       # about a minute; needs Python with numpy (PYTHON=...)
+```
+
+The tests cover the half-space dislocation solution, the fast stress operators against direct sums, the 2D limit against an
+independent program (`test_2d.cpp`) for three sets of laws, the SCEC benchmark BP5-QD against its published results, and restarts.
+
+## Run
+
+```bash
+python3 planar3d/make_input.py two --angle 15 --law k5 --years 4000 --out data/planar3d/k5_a15
+planar3d/bin/planar3d data/planar3d/k5_a15/run.in
+```
+
+`make_input.py --help` lists the options. A run writes a checkpoint every 5000 steps and when it is stopped with Ctrl-C or SIGTERM;
+starting it again goes on from there, bit for bit. To start afresh, delete `checkpoint.bin`.
+
+| output | content |
+|---|---|
+| `events.csv` | one line per earthquake: fault, onset, duration, where it started, moment, area, slip, change of shear and normal stress |
+| `event_slip.f32` | the slip of each event, cell by cell (32-bit floats, rows from the surface down), in the order of `events.csv` |
+| `series.csv` | through time, per fault: largest slip rate, potency rate, slip at 10 km, root rate at 25 km, mean shear and normal stress from 2 to 18 km, exterior slip |
+
+## Input
+
+`run.in` has one `key = value` per line; `#` starts a comment, and an unknown key stops the run. A key can be given for one fault as
+`<fault>_key`. Per-cell fields are raw 64-bit floats in the directory `fields`, as `<fault>_<field>.f64`, rows from the surface down.
+
+| key | meaning (default) |
+|---|---|
+| `faults`, `nx`, `nz`, `dx` | names; cells along strike and down dip; cell length (km) |
+| `x0`, `y0`, `top`, `strike`, `dip` | middle of the top edge (km); degrees counterclockwise from the plate motion; degrees, down to the right of strike (0, 0, 0, 0, 90) |
+| `mu`, `nu`, `rho`, `f0`, `v0` | GPa, -, g/cm^3, -, m/s (30, 0.25, 3, 0.6, 1e-6) |
+| `loading` | `plates`: see below; `backslip`: one fault that slides at `plateRate` everywhere outside the rectangle |
+| `plateRate`, `plateWidth`, `exteriorTime` | m/s, km, years (1e-9, 200, 100) |
+| `relaxNormal` | time constant with which the normal stress returns to its initial value (years, 1000; 0: never) |
+| `creepN`, `bandWidth`, `bandTaper`, `bandFactor`, `bandPoints` | the root: exponent, width and edge (km), weakening of the prefactor, points across half of it (3, 2, 0.5, 1000, 30) |
+| `fabric_beta`, `fabric_gammaF`, `fabric_tauC`, `fabric_averageWidth` | the fabric law of SCycle (off; seconds, km) |
+| `cohesion_tauHeal`, `cohesion_Dheal` | cohesion that heals to the field `Cmax` (off; seconds, m) |
+| `tolerance`, `maxTime`, `maxSteps`, `seriesEvery`, `eventStart`, `eventEnd`, `threads`, `strideCheckpoint` | (1e-4, years, -, 0.5 yr, 1e-2 and 1e-3 m/s, 1, 5000) |
+
+Fields: `ze` (edges of the rows, km down dip, nz + 1 values), `a`, `b`, `Dc`, `sN`, `tau`, `psi`; optional `creepA` (prefactor of the creep law at
+the cell's temperature), `band` (0 to 1: how much of the weakening applies), `creep` (coefficient of further creep, m/s/MPa^n), `Cmax`, `cohesion`.
+
+## The loading of several faults
+
+Nothing should fix how the faults share the plate motion, since that is the question. Beyond its edges and below, each fault goes on
+sliding at the rate of its exterior, which follows the fault's own mean slip with the time constant `exteriorTime`. What the exteriors do not
+take up of the plate motion strains the two plates, `plateWidth` across together. A fault that takes all of the motion therefore loads the
+other one no further, as in SCycle's plate. A fault at an angle to the plate motion also moves the plates together or apart. That loads the
+normal stress, which would grow without limit in elastic rock, and `relaxNormal` stands for the crust yielding.
+
+## Limits
+
+- Elastic rock: no flow around the roots and no mantle. In SCycle's runs the motion that spreads out in a weak mantle loads the quiet fault;
+  here it cannot, which favours one fault keeping all the slip.
+- Flat faults that do not touch; slip along strike only; quasi-dynamic; no heat, no pore pressure.
+- The cells must resolve the rupture front: compare a run with one of half the cell size before trusting it.

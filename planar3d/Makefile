@@ -1,0 +1,22 @@
+# planar3d: C++17 and a BLAS (Accelerate on macOS, any CBLAS elsewhere: make LIBS="-lopenblas -lpthread")
+CXX      ?= c++
+CXXFLAGS ?= -O3 -march=native
+FLAGS     = $(CXXFLAGS) -std=c++17 -Wall -Wextra
+ifeq ($(shell uname),Darwin)
+FLAGS    += -DACCELERATE_NEW_LAPACK
+LIBS     ?= -framework Accelerate
+else
+LIBS     ?= -lcblas -lpthread
+endif
+
+all: bin/planar3d
+tests: bin/planar3d bin/test_okada bin/test_elastic bin/test_2d
+
+bin/planar3d bin/test_elastic: elastic.hpp
+bin/%: %.cpp okada.hpp
+	@mkdir -p bin
+	$(CXX) $(FLAGS) $< -o $@ $(LIBS)
+
+clean:
+	rm -rf bin
+.PHONY: all tests clean
