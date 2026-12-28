@@ -16,6 +16,7 @@ Everything else is as in the first runs.
   fab10   fabric (beta 10, tau_c 30 yr, gamma_f 9.45e-4): the strongest clustering of batch 2
   k5      fabric with a 300-yr memory (gamma_f 2.36e-3) and cohesion that heals (5 MPa over 1000 yr): the longest silence
   y1      the same fabric, no weak band under the second fault, which breaks first: a mature fault beside a young one
+  k2      k5 without the cohesion (added 2026-12-27, after k5 had locked in): does the fabric alone lock two equal faults?
 
 Usage:
   python3 examples/two_faults/stage5_rerun.py OUTDIR [NAME ...]
@@ -38,7 +39,7 @@ def FAB(gamma, tau):
 
 COH = ['cohesionEvolution=explicit', 'cohesionMaxVals=[5 5 0 0]', 'cohesionMaxDepths=[0 11 12 500]', 'cohesionTauHeal=3.15e10', 'cohesionDheal=1']
 cases = [('null', [], []), ('fab10', [], FAB('9.45e-4', '9.45e8')), ('k5', [], FAB('0.0023625', '9.45e+09') + COH),
-         ('y1', ['--weak-factor-f2', '1', '--trigger', 'f2'], FAB('0.0023625', '9.45e+09'))]
+         ('y1', ['--weak-factor-f2', '1', '--trigger', 'f2'], FAB('0.0023625', '9.45e+09')), ('k2', [], FAB('0.0023625', '9.45e+09'))]
 unknown = set(only) - {c[0] for c in cases}
 if unknown:
     sys.exit('no such case: ' + ' '.join(sorted(unknown)))
