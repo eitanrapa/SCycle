@@ -58,6 +58,12 @@ static void vexp(double *x, int n) {
 #endif
 }
 
+// s[j] = sum over k < m of w[k] x[j + k], for j < n: in blocks of 16, which the compiler keeps in vector registers; reads x up to 16 places past the end
+static void movingSum(const double *x, const double *w, int m, int n, double *s)
+{
+  for (int j = 0; j < n; j += 16) { double c[16] = {}; for (int k = 0; k < m; k++) for (int l = 0; l < 16; l++) c[l] += w[k]*x[j + k + l]; for (int l = 0; l < std::min(16, n - j); l++) s[j + l] = c[l]; }
+}
+
 struct Model
 {
   Elasticity el; std::vector<Fault> f; std::vector<std::shared_ptr<SelfOperator>> self; std::vector<std::unique_ptr<CrossOperator>> cross; std::vector<int> pairR, pairF;
@@ -85,14 +91,18 @@ struct Model
         for (int k = 0; k < n; k++) { const int i = i0 + k; double x = tau[i]; if (cohesive) { const double C = y[oC + i]; x = x > C ? x - C : x < -C ? x + C : 0; } x /= a[i]*sig[i]; const double s = psi[i]/a[i]; e[k] = x - s; e[n+k] = -x - s; }
         vexp(e, 2*n);
         for (int k = 0; k < n; k++) { const int i = i0 + k; V[i] = v0*(e[k] - e[n+k]); dVt[i] = v0*(e[k] + e[n+k])/(a[i]*sig[i]); if (cohesive && fabs(tau[i]) <= y[oC + i]) dVt[i] = 0; } } });
-    if (creeps) parfor(N, [&](int p, int q) { vec g(nBand); for (int i = p; i < q; i++) {
+    if (creeps) parfor(N, [&](int p, int q) { const int h = avgHalf; vec pad(nBand + 2*h + 16, 0.), mean(nBand); double *g = &pad[h], *s = mean.data(); for (int i = p; i < q; i++) {
         const double t = tau[i], tn = creepN == 3 ? t*t*t : (t > 0 ? pow(t, creepN) : -pow(-t, creepN)); double v = G[i]*tn; const int r = root[i];
         if (r >= 0) { const double *c = &Gb[(size_t)r*nBand];
           if (!fabric) for (int j = 0; j < nBand; j++) v += c[j]*tn;
           else { const double *Phi = &y[oPhi + (size_t)r*nBand]; double *dPhi = &d[oPhi + (size_t)r*nBand];
-            for (int j = 0; j < nBand; j++) { const double F = 1 + beta*Phi[j]; g[j] = c[j]*tn*(creepN == 3 ? F*F*F : pow(F, creepN)); v += g[j]; }
+            if (creepN == 3) for (int j = 0; j < nBand; j++) { const double F = 1 + beta*Phi[j]; g[j] = c[j]*tn*F*F*F; } else for (int j = 0; j < nBand; j++) g[j] = c[j]*tn*pow(1 + beta*Phi[j], creepN);
+            double c8[8] = {}; for (int j = 0; j < nBand; j += 8) for (int l = 0; l < 8; l++) c8[l] += g[j + l];   // zeros beyond the band
+            for (double q8 : c8) v += q8;
             const double w = 1/(2*dy*1e3);                 // g is a slip rate over the two points at +-y: shear rate = g/(2 dy)
-            for (int j = 0; j < nBand; j++) { double s = 0; for (int k = -avgHalf; k <= avgHalf; k++) { const int m = j + k; const int l = m < 0 ? -m - 1 : m; if (l < nBand) s += avg[k + avgHalf]*g[l]; } dPhi[j] = fabs(s)*w/gammaF*(1 - Phi[j]) - Phi[j]/tauC; } } }
+            for (int k = 0; k < h; k++) g[-1 - k] = k < nBand ? g[k] : 0;   // the two sides mirror each other; beyond the band nothing shears
+            movingSum(g - h, avg.data(), 2*h + 1, nBand, s);
+            for (int j = 0; j < nBand; j++) dPhi[j] = fabs(s[j])*w/gammaF*(1 - Phi[j]) - Phi[j]/tauC; } }
         Vc[i] = v; } });
 
     // the exteriors, and the plates between them
