@@ -90,6 +90,7 @@ public:
   }
 };
 
+static const double ENDLESS = 5e4;                        // km: half the length of a row that stands for one without end
 struct Elasticity { double mu, nu; double lambda() const { return 2*mu*nu/(1 - 2*nu); } double alpha() const { return (lambda() + mu)/(lambda() + 2*mu); } };
 
 struct Fault
@@ -208,7 +209,7 @@ class CrossOperator
   };
   struct Patch { int x0, x1, z0, z1; int n() const { return (x1 - x0)*(z1 - z0); } };   // of nodes
   struct Block { Patch r, s; int rank; fvec A, B; };
-  const Fault &_r, &_f; Side _R, _S; std::vector<Block> _b;
+  const Fault &_r, &_f; Side _R, _S; std::vector<Block> _b; fvec _L;   // _L: stress at the nodes of r from slip on rows of f without end along strike
 
   static void corners(const Fault &f, const Side &n, const Patch &p, double P[4][3]) { for (int k = 0; k < 4; k++) f.point(n.x[k % 2 ? p.x1 - 1 : p.x0], n.z[k/2 ? p.z1 - 1 : p.z0], P[k]); }
   double apart(const Patch &r, const Patch &s) const {     // smallest distance of the two patches, on a 7 x 7 sample of each
@@ -235,12 +236,16 @@ public:
     std::vector<int> order(_b.size()); for (size_t k = 0; k < order.size(); k++) order[k] = k; std::sort(order.begin(), order.end(), [&](int p, int q) { return rms[p] < rms[q]; });
     double typical = 0, sum = 0; for (int k : order) { sum += (double)_b[k].r.n()*_b[k].s.n(); typical = rms[k]; if (sum > count/2) break; }
     parfor(nThreads(), [&](int p, int q) { for (int w = p; w < q; w++) for (size_t k = w; k < _b.size(); k += nThreads()) compress(el, _b[k], tol*std::max(typical, rms[k])); });
+    const int px = _R.x.size(), pz = _R.z.size(); _L.resize((size_t)2*pz*px*f.nz);
+    parfor(f.nz, [&](int p, int q) { for (int k = p; k < q; k++) for (int j = 0; j < pz; j++) for (int i = 0; i < px; i++) { double P[3], t, s; _r.point(_R.x[i], _R.z[j], P); traction(el, _r, P, _f, -ENDLESS, ENDLESS, _f.ze[k], _f.ze[k+1], t, s);
+          float *at = &_L[(size_t)2*pz*px*k + (size_t)j*px + i]; at[0] = (float)t; at[(size_t)pz*px] = (float)s; } });
   }
   int rank() const { int s = 0; for (auto &b : _b) s = std::max(s, b.rank); return s; }
   int blocks() const { return _b.size(); }
   double megabytes() const { double s = 0; for (auto &b : _b) s += 4e-6*(b.A.size() + b.B.size()); return s; }
 
-  void apply(const double *v, double *tau, double *sig) const {
+  // v: slip or slip rate of f's cells; rows: that of its rows without end along strike, added where given
+  void apply(const double *v, double *tau, double *sig, const double *rows = NULL) const {
     const int nx = _f.nx, mx = _S.x.size(), mz = _S.z.size(), px = _R.x.size(), pz = _R.z.size(), kx = _S.ix.k, kz = _S.iz.k; vec w((size_t)mz*nx); fvec q((size_t)mz*mx), o((size_t)2*pz*px);
     for (int r = 0; r < _f.nz; r++) for (int a = 0; a < kz; a++) { const double g = _S.iz.w[kz*r + a]*(_f.ze[r+1] - _f.ze[r]), *x = v + (size_t)r*nx; if (g == 0) continue; double *y = &w[(size_t)(_S.iz.at[r] + a)*nx]; for (int i = 0; i < nx; i++) y[i] += g*x[i]; }
     for (int j = 0; j < mz; j++) { vec g(mx, 0.); for (int i = 0; i < nx; i++) for (int a = 0; a < kx; a++) g[_S.ix.at[i] + a] += _S.ix.w[kx*i + a]*w[(size_t)j*nx + i]; for (int i = 0; i < mx; i++) q[(size_t)j*mx + i] = (float)g[i]; }
@@ -249,6 +254,7 @@ public:
         for (int j = b.s.z0; j < b.s.z1; j++) std::copy(&q[(size_t)j*mx + b.s.x0], &q[(size_t)j*mx] + b.s.x1, &s[(size_t)(j - b.s.z0)*n]);
         cblas_sgemv(CblasColMajor, CblasTrans, ns, b.rank, 1.f, b.B.data(), ns, s.data(), 1, 0.f, c.data(), 1); cblas_sgemv(CblasColMajor, CblasNoTrans, M, b.rank, 1.f, b.A.data(), M, c.data(), 1, 0.f, part[k].data(), 1); } });
     for (size_t k = 0; k < _b.size(); k++) { const Block &b = _b[k]; if (!b.rank) continue; const int n = b.r.x1 - b.r.x0, m = b.r.z1 - b.r.z0; for (int c = 0; c < 2; c++) for (int j = 0; j < m; j++) { float *y = &o[((size_t)c*pz + b.r.z0 + j)*px + b.r.x0]; const float *x = &part[k][((size_t)c*m + j)*n]; for (int i = 0; i < n; i++) y[i] += x[i]; } }
+    if (rows) { fvec x(rows, rows + _f.nz); cblas_sgemv(CblasColMajor, CblasNoTrans, 2*pz*px, _f.nz, 1.f, _L.data(), 2*pz*px, x.data(), 1, 1.f, o.data(), 1); }
     const int nr = _r.nx, lx = _R.ix.k, lz = _R.iz.k;
     for (int comp = 0; comp < 2; comp++) { double *out = comp ? sig : tau; if (!out) continue; const float *in = &o[(size_t)comp*pz*px]; vec u((size_t)pz*nr);
       for (int j = 0; j < pz; j++) for (int i = 0; i < nr; i++) { double s = 0; for (int a = 0; a < lx; a++) s += _R.ix.w[lx*i + a]*in[(size_t)j*px + _R.ix.at[i] + a]; u[(size_t)j*nr + i] = s; }
