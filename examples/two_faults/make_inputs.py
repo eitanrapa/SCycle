@@ -31,6 +31,9 @@ band): a young second fault beside a mature first one.
 --mantle-zone W adds a mantle shear zone W km wide beneath both bands (centred between the faults),
 weak like them from --weak-bottom to --mantle-bottom and tapering into the asthenosphere below, so
 that the plate motion beneath the roots stays localized instead of spreading through the mantle.
+--mantle-visc F makes the rock below --mantle-visc-top km (taper 5 km above it) F times more viscous at the same strain rate: ex4's
+law is wet feldspar at every depth, far weaker than olivine at the temperatures of the mantle. --weak-bottom takes the weak
+bands down into it.
 --moving-base W moves the bottom boundary with the plates instead of leaving it traction-free:
 from -vL/2 to +vL/2 across a transition W km wide centred between the faults (--base-center), so
 the base carries load beneath the far field (the faults must then be locked at depth).
@@ -174,6 +177,9 @@ def main():
                    '(--base-center), weakened like the bands from --weak-bottom to --mantle-bottom')
     p.add_argument('--mantle-bottom', type=float, default=40.0, help='bottom of the fully weak mantle zone (km)')
     p.add_argument('--mantle-taper', type=float, default=5.0, help='width of the mantle zone\'s sides and bottom edge (km)')
+    p.add_argument('--mantle-visc', type=float, default=None, metavar='F',
+                   help='with --weak-band: the deep rock is F times more viscous at the same strain rate (creep prefactor / F^n)')
+    p.add_argument('--mantle-visc-top', type=float, default=38.0, help='depth below which --mantle-visc applies in full (km; taper 5 km above)')
     p.add_argument('--moving-base', type=float, default=None, metavar='W',
                    help='move the bottom boundary with the plates (momBal_bcB_qd = movingBase), from -vL/2 to +vL/2 across\n'
                    'a transition W km wide (holding 90%% of the change; 0: a step); needs --lock-depth')
@@ -324,6 +330,10 @@ def main():
             mzz = ramp((z - (args.weak_bottom - T))/T)*ramp((args.mantle_bottom + Tm - z)/Tm)
             fm = np.maximum(fm, args.weak_factor**(myz[:, None]*mzz[None, :]))
         Aband = A0*fm  # index iy*Nz + iz
+        if args.mantle_visc is not None:
+            if args.band_dp is not None: raise SystemExit('--mantle-visc does not go with --band-dp, which calibrates the band against the unchanged law')
+            n0 = float([l for l in lines if l.startswith('disl_nVals')][0].split('[')[1].split()[0])
+            Aband = Aband*(args.mantle_visc**(-n0*ramp((z - (args.mantle_visc_top - 5.0))/5.0)))[None, :]
         if args.band_dp is not None:  # pressure solution takes the share W of the band's excess over A0 at (sref, T)
             W = args.band_dp
             if not 0 < W < 1: raise SystemExit('--band-dp needs 0 < W < 1')
@@ -361,6 +371,9 @@ def main():
         if args.mantle_zone is not None:
             lines.append('# mantle zone: the same factor within %g km of y = %g km from %g to %g km (sides and bottom taper %g km)'
                          % (0.5*args.mantle_zone, yc, args.weak_bottom, args.mantle_bottom, Tm))
+        if args.mantle_visc is not None:
+            lines.append('# mantle: %g times more viscous at the same strain rate below %g km (ic/disl_A; taper 5 km above)' % (args.mantle_visc, args.mantle_visc_top))
+    elif args.mantle_visc is not None: raise SystemExit('--mantle-visc needs --weak-band')
     for kv in args.set:
         k, v = kv.split('=', 1)
         lines.append('%s = %s' % (k.strip(), v.strip()))
