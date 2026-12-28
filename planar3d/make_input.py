@@ -8,7 +8,7 @@
         --law null | fab10 | k2 | k5: no evolving strength; fabric with a 30-yr memory; with a 300-yr memory; that and healing cohesion.
         --two-d: parallel faults of one cell 100,000 km long along strike, the 2D problem that test_2d solves independently.
 
-The last --end-taper km at both ends of each fault strengthen with slip rate and creep, so that ruptures stop inside. The depth grid is uniform (--dz) down to
+The last --end-taper km at both ends of each fault strengthen with slip rate and creep, so that ruptures stop inside; --barrier puts such a stretch in the middle as well. The depth grid is uniform (--dz) down to
 --zfine km and grows by --growth per row below.
 
   python3 planar3d/make_input.py two --out data/planar3d/a15 --angle 15; planar3d/planar3d data/planar3d/a15/run.in
@@ -27,6 +27,7 @@ p.add_argument('--angle', type=float, default=15.0, help='between the strikes (d
 p.add_argument('--distance', type=float, default=20.0, help='between the middles of the two faults (km)')
 p.add_argument('--length', type=float, default=120.0, help='of each fault (km)')
 p.add_argument('--end-taper', type=float, default=10.0)
+p.add_argument('--barrier', type=float, default=0.0, help='width (km) of a stretch in the middle of each fault that strengthens with slip rate like the ends, so that ruptures can stop there and the fault breaks in pieces')
 p.add_argument('--bottom', type=float, default=60.0, help='of the roots (km)')
 p.add_argument('--zfine', type=float, default=24.0)
 p.add_argument('--growth', type=float, default=1.15)
@@ -62,7 +63,7 @@ else:
     ze = np.array(ze); z = .5*(ze[1:] + ze[:-1])[:, None]; nz = z.size; nx = 1 if q.two_d else int(round(q.length/dx)); L = 1e5 if q.two_d else nx*dx; dx = L/nx; x = (np.arange(nx) + .5 - .5*nx)*dx; s = (nz, nx)
     ramp = lambda u: .5*(1 - np.cos(np.pi*np.clip(u, 0, 1)))
     a = np.interp(z, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]); b = np.interp(z, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])
-    end = 0 if q.two_d else ramp((np.abs(x) - (.5*L - q.end_taper))/(.5*q.end_taper)); a = a + end*np.maximum(b + .015 - a, 0); a, b = np.broadcast_to(a, s), np.broadcast_to(b, s)
+    end = 0 if q.two_d else ramp((np.abs(x) - (.5*L - q.end_taper))/(.5*q.end_taper)); end = np.maximum(end, ramp((.5*q.barrier + 2.5 - np.abs(x))/2.5)) if q.barrier > 0 and not q.two_d else end; a = a + end*np.maximum(b + .015 - a, 0); a, b = np.broadcast_to(a, s), np.broadcast_to(b, s)
     T = np.interp(z, [0, 50, 500], [283.15, 1488.15, 1623.15]); creepA = 1585*np.exp(-41570/T)*q.mantle_visc**(-3*ramp((z - 33)/5)); band = ramp((z - 13)/3)*ramp((q.weak_bottom + .5 - z)/.5)
     psi = f0 - b*np.log(Vp/v0); tau = (friction(a, 50., Vp, psi)**-4. + (3e-17/(1585*np.exp(-41570/T)))**(-4/3.))**-.25   # what the weaker of friction and the unweakened rock carries
     for name, y0, st in (('A', 0., 0.),) if q.single else (('A', -.5*q.distance, -.5*q.angle), ('B', .5*q.distance, .5*q.angle)):
