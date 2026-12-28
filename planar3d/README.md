@@ -16,7 +16,8 @@ planar3d/run_tests.sh       # about a minute; needs Python with numpy (PYTHON=..
 ```
 
 The tests cover the half-space dislocation solution, the fast stress operators against direct sums, the 2D limit against an
-independent program (`test_2d.cpp`) for three sets of laws, the SCEC benchmark BP5-QD against its published results, and restarts.
+independent program (`test_2d.cpp`) for three sets of laws, the SCEC benchmark BP5-QD against its published results, restarts, and the
+stress that an earthquake puts on the other fault.
 
 ## Run
 
@@ -33,6 +34,17 @@ starting it again goes on from there, bit for bit. To start afresh, delete `chec
 | `events.csv` | one line per earthquake: fault, onset, duration, where it started, moment, area, slip, change of shear and normal stress |
 | `event_slip.f32` | the slip of each event, cell by cell (32-bit floats, rows from the surface down), in the order of `events.csv` |
 | `series.csv` | through time, per fault: largest slip rate, potency rate, slip at 10 km, root rate at 25 km, mean shear and normal stress from 2 to 18 km, exterior slip |
+
+## What an earthquake does to the other faults
+
+```bash
+planar3d/bin/planar3d data/planar3d/k5_a15/run.in transfer      # after or during a run; optional last argument: friction (f0)
+```
+
+writes `transfer.csv`: for each earthquake, the static change of shear, normal and Coulomb stress on the locked part of every other fault, and at the
+place where the next earthquake there starts; `transfer.f32` has the changes cell by cell. `bin/coulomb` does the same for any rectangles that slip and any
+points and planes (`coulomb.cpp`). For the two earthquakes of 6 February 2023 in Türkiye and Syria, with the slip models of the USGS, it gives what Toda & Stein (2024)
+published: the first unclamped the part of the Çardak fault where the second began, and took stress off the part parallel to the East Anatolian Fault.
 
 ## Input
 

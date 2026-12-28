@@ -16,7 +16,8 @@
  * after the mean of the whole fault. Two plates, plateWidth across together, move past each other at plateRate and are strained by what the exteriors do not take up. Faults
  * at an angle to the plates also move them together or apart, which loads the normal stress; it relaxes with the time constant relaxNormal (0: never).
  *
- * Usage: planar3d run.in          keys: README.md; per-cell fields are written by make_input.py. SIGTERM or Ctrl-C: finish the step, write a checkpoint, stop;
+ * Usage: planar3d run.in transfer [friction]     what every earthquake so far did to the stress on the other faults (see transfer())
+ *        planar3d run.in          keys: README.md; per-cell fields are written by make_input.py. SIGTERM or Ctrl-C: finish the step, write a checkpoint, stop;
  * starting again goes on from it.
  */
 #include <csignal>
@@ -138,11 +139,32 @@ struct Model
   }
 };
 
+// Static stress change on every other fault from the slip of each earthquake in outputDir: transfer.csv, and transfer.f32 with the shear and then the normal stress change of every cell
+// of the other fault (MPa, floats, in the order of transfer.csv). Coulomb: shear - friction x normal (> 0: closer to failure). Means are over the cells that weaken with slip rate (a < b).
+static int transfer(const Model &m, const std::string &out, double friction)
+{
+  struct Quake { int k; double t, x, z; }; std::vector<Quake> q; std::ifstream in(out + "/events.csv"); std::string l, w; std::getline(in, l); const int nf = m.f.size();
+  while (std::getline(in, l)) { std::istringstream s(l); std::vector<std::string> c; while (std::getline(s, w, ',')) c.push_back(w); if (c.size() < 15) break; Quake e = {-1, atof(c[2].c_str()), atof(c[5].c_str()), atof(c[6].c_str())}; for (int k = 0; k < nf; k++) if (m.f[k].name == c[1]) e.k = k; if (e.k < 0) die("events.csv names a fault that run.in does not have"); q.push_back(e); }
+  FILE *fs = fopen((out + "/event_slip.f32").c_str(), "rb"), *fo = fopen((out + "/transfer.csv").c_str(), "w"), *ff = fopen((out + "/transfer.f32").c_str(), "wb"); if (!fs || !fo || !ff) die("cannot read event_slip.f32 or write transfer.csv in " + out);
+  fprintf(fo, "event,fault,onset_yr,on,shear_MPa,normal_MPa,coulomb_MPa,coulomb_min_MPa,coulomb_max_MPa,closer_fraction,next_onset_yr,next_x_km,next_depth_km,next_shear_MPa,next_normal_MPa,next_coulomb_MPa\n"); std::vector<double> sum(nf*nf, 0.), up(nf*nf, 0.); std::vector<int> count(nf*nf, 0);
+  for (size_t e = 0; e < q.size(); e++) { const int k = q[e].k, n = m.f[k].cells(); std::vector<float> raw(n); if (fread(raw.data(), 4, n, fs) != (size_t)n) die("event_slip.f32 is shorter than events.csv"); const vec s(raw.begin(), raw.end());
+    for (size_t c = 0; c < m.cross.size(); c++) if (m.pairF[c] == k) { const int r = m.pairR[c]; const Fault &g = m.f[r]; vec T(g.cells(), 0.), S(g.cells(), 0.); m.cross[c]->apply(s.data(), T.data(), S.data()); double A = 0, t = 0, o = 0, lo = 1e30, hi = -1e30, closer = 0;
+        for (int i = 0; i < g.cells(); i++) if (m.a[g.first + i] < m.b[g.first + i]) { const double a = m.area[g.first + i], C = T[i] - friction*S[i]; A += a; t += a*T[i]; o += a*S[i]; lo = std::min(lo, C); hi = std::max(hi, C); if (C > 0) closer += a; }
+        if (A == 0) A = 1;
+        size_t j = e + 1; while (j < q.size() && q[j].k != r) j++;
+        fprintf(fo, "%zu,%s,%.6f,%s,%.5f,%.5f,%.5f,%.5f,%.5f,%.3f", e + 1, m.f[k].name.c_str(), q[e].t, g.name.c_str(), t/A, o/A, (t - friction*o)/A, lo, hi, closer/A);
+        if (j < q.size()) { const int i = std::max(0, std::min(g.nx - 1, (int)std::floor(q[j].x/g.dx + .5*g.nx))); int z = 0; while (z + 1 < g.nz && g.top + g.ze[z + 1]*g.sd < q[j].z) z++; const int at = z*g.nx + i; fprintf(fo, ",%.6f,%.2f,%.2f,%.5f,%.5f,%.5f\n", q[j].t, q[j].x, q[j].z, T[at], S[at], T[at] - friction*S[at]); } else fprintf(fo, ",,,,,,\n");
+        const std::vector<float> a(T.begin(), T.end()), b(S.begin(), S.end()); fwrite(a.data(), 4, a.size(), ff); fwrite(b.data(), 4, b.size(), ff); sum[k*nf + r] += (t - friction*o)/A; up[k*nf + r] += closer/A; count[k*nf + r]++; } }
+  fclose(fs); fclose(fo); fclose(ff);
+  for (int k = 0; k < nf; k++) for (int r = 0; r < nf; r++) if (count[k*nf + r]) printf("%d earthquakes on %s change the Coulomb stress on %s by %+.3f MPa on average; %.0f %% of its locked part comes closer to failure\n", count[k*nf + r], m.f[k].name.c_str(), m.f[r].name.c_str(), sum[k*nf + r]/count[k*nf + r], 100*up[k*nf + r]/count[k*nf + r]);
+  return 0;
+}
+
 struct Event { bool on = false; double t0 = 0, peak = 0; int cell = 0; vec slip0; };
 
 int main(int argc, char **argv)
 {
-  if (argc != 2) die("usage: planar3d run.in");
+  const bool wantTransfer = argc >= 3 && !strcmp(argv[2], "transfer"); if (argc != 2 && !(wantTransfer && argc <= 4)) die("usage: planar3d run.in [transfer [friction]]");
   Input in(argv[1]); Model m; const std::string out = in.text("outputDir"), dir = in.text("fields"); if (out.empty() || dir.empty()) die("missing key: outputDir or fields");
   nThreads() = (int)in.num("threads", 1); m.el.mu = in.num("mu", 30); m.el.nu = in.num("nu", .25); const double rho = in.num("rho", 3);
   m.eta = 0.5*sqrt(m.el.mu*rho); m.f0 = in.num("f0", .6); m.v0 = in.num("v0", 1e-6); m.plate = in.num("plateRate", 1e-9);
@@ -173,6 +195,8 @@ int main(int argc, char **argv)
   for (int r = 0; r < nf; r++) for (int s = 0; s < nf; s++) if (r != s) { m.cross.emplace_back(new CrossOperator(m.el, m.f[r], m.f[s], blockTol, spacing)); m.pairR.push_back(r); m.pairF.push_back(s); }
   mkdir(out.c_str(), 0755); double mb = 0; for (size_t k = 0; k < m.self.size(); k++) if (std::find(m.self.begin(), m.self.begin() + k, m.self[k]) == m.self.begin() + k) mb += m.self[k]->megabytes(); for (auto &c : m.cross) mb += c->megabytes();
   printf("%d cells on %d faults, %d root cells%s%s; stress operators %.0f MB", N, nf, m.nRoot, m.fabric ? ", fabric" : "", m.cohesive ? ", cohesion" : "", mb); if (nf > 1) printf(", faults %.1f km apart at the closest, rank up to %d", m.cross[0]->distance, m.cross[0]->rank()); printf("\n");
+
+  if (wantTransfer) return transfer(m, out, argc == 4 ? atof(argv[3]) : m.f0);
 
   vec y(m.size, 0.), y1, k1(m.size, 0.), k2(m.size, 0.), k3(m.size, 0.), k4(m.size, 0.); std::copy(psi0.begin(), psi0.end(), y.begin() + m.oPsi); std::copy(tau0.begin(), tau0.end(), y.begin() + m.oTau); std::copy(m.sig0.begin(), m.sig0.end(), y.begin() + m.oSig); if (m.cohesive) std::copy(sin0.begin(), sin0.end(), y.begin() + m.oC);
   double t = 0, h = 1e-2, eold = 1, tSeries = -1e30; long step = 0, rejected = 0, events = 0; std::vector<Event> ev(nf);

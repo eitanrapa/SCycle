@@ -9,10 +9,10 @@ else
 LIBS     ?= -lcblas -lpthread
 endif
 
-all: bin/planar3d
-tests: bin/planar3d bin/test_okada bin/test_elastic bin/test_2d
+all: bin/planar3d bin/coulomb
+tests: all bin/test_okada bin/test_elastic bin/test_2d
 
-bin/planar3d bin/test_elastic: elastic.hpp
+bin/planar3d bin/coulomb bin/test_elastic: elastic.hpp
 bin/%: %.cpp okada.hpp
 	@mkdir -p bin
 	$(CXX) $(FLAGS) $< -o $@ $(LIBS)

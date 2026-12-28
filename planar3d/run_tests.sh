@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
 # Tests of planar3d, about a minute on three cores: planar3d/run_tests.sh [work directory]     PYTHON=... (numpy); exit 1 if one fails
 #   1 the dislocation solution (six conditions that make it unique), 2 the fast stress operators against direct sums, 3 the 2D limit against an independent program
-#   for three sets of laws, 4 the SCEC benchmark BP5-QD against the published results, 5 a run stopped and started again against one that was not
+#   for three sets of laws, 4 the SCEC benchmark BP5-QD against the published results, 5 a run stopped and started again against one that was not,
+#   6 the stress that an earthquake puts on the other fault (planar3d run.in transfer) against the sum over all cells (coulomb)
 set -u
 here=$(cd "$(dirname "$0")" && pwd); work=${1:-$(mktemp -d)}; py=${PYTHON:-$HOME/venvs/scycle/bin/python}; export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1; bad=0
-make -s -C "$here" tests || exit 1; b=$here/bin; mkdir -p "$work"; rm -rf "$work"/{null,fab10,k5,bp5,whole,parts}
+make -s -C "$here" tests || exit 1; b=$here/bin; mkdir -p "$work"; rm -rf "$work"/{null,fab10,k5,bp5,whole,parts,stress}
 gen() { "$py" "$here/make_input.py" "$@" > /dev/null || exit 1; }
 for l in null fab10 k5; do gen two --two-d --dx 0.2 --Dc 0.02 --years 1200 --law $l --out "$work/$l"; done
-gen bp5 --years 1000 --out "$work/bp5"; gen two --length 40 --dx 0.8 --Dc 0.08 --law k5 --angle 15 --years 60 --out "$work/whole"; gen two --length 40 --dx 0.8 --Dc 0.08 --law k5 --angle 15 --years 60 --out "$work/parts" --set maxSteps=700
+gen bp5 --years 1000 --out "$work/bp5"; gen two --length 40 --dx 0.8 --Dc 0.08 --angle 15 --years 1 --out "$work/stress"; gen two --length 40 --dx 0.8 --Dc 0.08 --law k5 --angle 15 --years 60 --out "$work/whole"; gen two --length 40 --dx 0.8 --Dc 0.08 --law k5 --angle 15 --years 60 --out "$work/parts" --set maxSteps=700
 (for l in null fab10 k5; do "$b/planar3d" "$work/$l/run.in" > "$work/$l.log"; done; "$b/test_okada" > "$work/okada.log") &
 (for l in null fab10 k5; do "$b/test_2d" "$work/$l" > "$work/$l.ref"; done) &
 ("$b/planar3d" "$work/bp5/run.in" > "$work/bp5.log") &
 ("$b/planar3d" "$work/whole/run.in" > "$work/whole.log"; "$b/planar3d" "$work/parts/run.in" > "$work/parts.log"; sed -i.bak -e 's/^maxSteps.*//' "$work/parts/run.in"; "$b/planar3d" "$work/parts/run.in" >> "$work/parts.log"; "$b/test_elastic" > "$work/elastic.log") &
 wait
 for t in okada elastic; do tail -1 "$work/$t.log" | grep -q "all checks passed" && echo "ok      $t" || { echo "FAILED  $t"; bad=1; }; done
-"$py" - "$work" <<'PY' || bad=1
+"$py" - "$work" "$b" <<'PY' || bad=1
 import csv, sys
 w = sys.argv[1]; bad = 0
 def rd(p): return list(csv.DictReader(open(p)))
@@ -27,6 +28,16 @@ for l in ('null', 'fab10', 'k5'):
 e = rd(w + '/bp5/events.csv'); t = [float(x['onset_yr']) for x in e]; r = [y - x for x, y in zip(t, t[1:])]; d = float(e[2]['duration_s']); s = float(e[2]['dtau_MPa'])
 say(len(r) > 2 and all(230 < x < 250 for x in r) and 33 < d < 46 and 5 < s < 6, 'BP5-QD: an earthquake every %.1f-%.1f yr (published 230-250), %.0f s (33-43), stress drop %.1f MPa (5.3-5.5)' % (min(r), max(r), d, s))
 f = lambda n: open(w + '/' + n + '/checkpoint.bin', 'rb').read(); say(f('whole') == f('parts'), 'stopped after 700 steps and started again: the final state is %s' % ('bit-identical' if f('whole') == f('parts') else 'DIFFERENT'))
+import subprocess, numpy as np
+d = w + '/stress'; k = {l.split(' = ')[0]: l.split(' = ')[1].strip() for l in open(d + '/run.in') if ' = ' in l and l[0] != '#'}; nx, nz, dx = int(k['nx']), int(k['nz']), float(k['dx']); ze = np.fromfile(k['fields'] + '/A_ze.f64'); zc = .5*(ze[1:] + ze[:-1]); x = (np.arange(nx) + .5 - .5*nx)*dx
+slip = (3*np.exp(-((x + 4)/9)**2 - (zc[:, None]/8)**2)*(zc[:, None] < 13)).astype('<f4'); slip.tofile(d + '/event_slip.f32')   # a made-up rupture on A
+open(d + '/events.csv', 'w').write('event,fault,onset_yr,duration_s,peakV_m_per_s,x_km,depth_km,moment_Nm,Mw,area_km2,length_km,mean_slip_m,max_slip_m,dtau_MPa,dsig_MPa\n1,A,1,50,1,-4,5,1e19,6.6,1,1,1,1,1,0\n2,B,2,50,1,6,5,1e19,6.6,1,1,1,1,1,0\n')
+np.zeros(nx*nz, '<f4').tofile(open(d + '/event_slip.f32', 'ab')); subprocess.run([sys.argv[2] + '/planar3d', d + '/run.in', 'transfer', '0.4'], stdout=subprocess.DEVNULL, check=True); T = np.fromfile(d + '/transfer.f32', '<f4')[:2*nx*nz].reshape(2, nz, nx); r = rd(d + '/transfer.csv')[0]
+at = lambda f, u: (u*np.cos(np.radians(float(k[f + '_strike']))), float(k[f + '_y0']) + u*np.sin(np.radians(float(k[f + '_strike']))), float(k[f + '_strike']))
+L = ['source %.9g %.9g %g 90 %.9g %.9g %.9g %.9g' % (at('A', x[i]) + (ze[j], dx, ze[j+1] - ze[j], slip[j, i])) for j in range(nz) for i in range(nx) if slip[j, i] > 0]; P = [(j, i) for j in range(0, nz, 5) for i in range(3, nx, 7)]
+q = np.array([[float(v) for v in l.split()] for l in subprocess.run([sys.argv[2] + '/coulomb'], input='\n'.join(L + ['receiver %.9g %.9g %.9g %g 90' % (at('B', x[i])[:2] + (zc[j], at('B', 0)[2])) for j, i in P]) + '\n', capture_output=True, text=True, check=True).stdout.splitlines()])
+e = np.abs(q - np.array([T[:, j, i] for j, i in P])).max()/np.abs(q).max(); i, j = int(np.floor(6/dx + .5*nx)), int(np.searchsorted(ze, 5)) - 1; c = T[0, j, i] - .4*T[1, j, i]
+say(e < 5e-3 and abs(float(r['next_coulomb_MPa']) - c) < 1e-4, 'stress on the other fault from an earthquake: within %.1e of the sum over all cells' % e)
 sys.exit(bad)
 PY
 [ $bad = 0 ] && echo "all tests passed ($work)" || echo "TESTS FAILED ($work)"; exit $bad
