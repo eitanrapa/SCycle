@@ -191,22 +191,26 @@ struct Interp
  * Slip on fault f -> stress on fault r. K = I_r H I_f^T: the kernel is evaluated between nodes of the two faults only and interpolated with cubics on
  * both sides, in the receiver's position and in the source's. Rows of cells larger than the node spacing are nodes themselves. H is a hierarchical
  * matrix: patches of the two faults are halved until they are no larger than twice their distance, and each pair is compressed to A B^T by
- * adaptive cross approximation.
+ * adaptive cross approximation. The error allowed per entry is a fraction tol of the block's root mean square entry, or of the typical one of all of H
+ * where that is larger, so that patches far apart, which hardly matter, keep few terms.
  */
 class CrossOperator
 {
+  static double far(const double *a, const double *b) { return sqrt(pow(a[0]-b[0], 2) + pow(a[1]-b[1], 2) + pow(a[2]-b[2], 2)); }
   struct Side {                                            // nodes of one fault
     vec x, z; std::vector<int> row; Interp ix, iz;
-    void setup(const Fault &f, double h) { vec c(f.nx); for (int i = 0; i < f.nx; i++) c[i] = f.xs(i); std::vector<int> all; x = pick(c, h, all); z = pick(f.zc, h, row); ix.setup(x, c); iz.setup(z, f.zc); }
-    static vec pick(const vec &c, double h, std::vector<int> &at) {   // from the first to the last centre, no farther apart than h unless the cells are
-      vec v(1, c[0]); at.assign(1, 0); for (size_t i = 1; i < c.size(); i++) if (i + 1 == c.size() || c[i+1] - v.back() > h*(1 + 1e-9)) { v.push_back(c[i]); at.push_back(i); } return v; }
+    double setup(const Fault &f, const Fault &g, double spacing) {   // along strike a fifth of the distance to the other fault there, in depth of the smallest; at most 2.5 km. Returns the smallest distance
+      vec c(f.nx), hx(f.nx), hz(f.nz); double least = 1e99;
+      for (int i = 0; i < f.nx; i++) { c[i] = f.xs(i); double d = 1e99, P[3], O[3]; for (int a = 0; a <= 8; a++) { f.point(c[i], a/8.*f.ze[f.nz], P); for (int b = 0; b <= 60; b++) for (int e = 0; e <= 8; e++) { g.point((b/60. - .5)*g.nx*g.dx, e/8.*g.ze[g.nz], O); d = std::min(d, far(P, O)); } } least = std::min(least, d); hx[i] = spacing > 0 ? spacing : std::min(2.5, d/5); }
+      std::fill(hz.begin(), hz.end(), spacing > 0 ? spacing : std::min(2.5, least/5)); std::vector<int> all; x = pick(c, hx, all); z = pick(f.zc, hz, row); ix.setup(x, c); iz.setup(z, f.zc); return least; }
+    static vec pick(const vec &c, const vec &h, std::vector<int> &at) {   // from the first to the last centre, no farther apart than h unless the cells are
+      vec v(1, c[0]); at.assign(1, 0); for (size_t i = 1; i < c.size(); i++) if (i + 1 == c.size() || c[i+1] - v.back() > std::min(h[at.back()], h[i+1])*(1 + 1e-9)) { v.push_back(c[i]); at.push_back(i); } return v; }
   };
   struct Patch { int x0, x1, z0, z1; int n() const { return (x1 - x0)*(z1 - z0); } };   // of nodes
   struct Block { Patch r, s; int rank; fvec A, B; };
   const Fault &_r, &_f; Side _R, _S; std::vector<Block> _b;
 
   static void corners(const Fault &f, const Side &n, const Patch &p, double P[4][3]) { for (int k = 0; k < 4; k++) f.point(n.x[k % 2 ? p.x1 - 1 : p.x0], n.z[k/2 ? p.z1 - 1 : p.z0], P[k]); }
-  static double far(const double *a, const double *b) { return sqrt(pow(a[0]-b[0], 2) + pow(a[1]-b[1], 2) + pow(a[2]-b[2], 2)); }
   double apart(const Patch &r, const Patch &s) const {     // smallest distance of the two patches, on a 7 x 7 sample of each
     double d = 1e99; for (int a = 0; a < 49; a++) for (int b = 0; b < 49; b++) { double P[3], Q[3]; auto at = [](const vec &x, int i, int j, double w) { return x[i] + w*(x[j-1] - x[i]); };
       _r.point(at(_R.x, r.x0, r.x1, a % 7/6.), at(_R.z, r.z0, r.z1, a/7/6.), P); _f.point(at(_S.x, s.x0, s.x1, b % 7/6.), at(_S.z, s.z0, s.z1, b/7/6.), Q); d = std::min(d, far(P, Q)); } return d; }
@@ -223,13 +227,14 @@ class CrossOperator
 public:
   double distance;                                         // km, at the closest
   CrossOperator(const Elasticity &el, const Fault &r, const Fault &f, double tol = 1e-3, double spacing = 0) : _r(r), _f(f) {
-    distance = 1e99;
-    for (int a = 0; a <= 60; a++) for (int b = 0; b <= 12; b++) for (int c = 0; c <= 60; c++) for (int d = 0; d <= 12; d++) {
-      double P[3], O[3]; r.point((a/60. - .5)*r.nx*r.dx, b/12.*r.ze[r.nz], P); f.point((c/60. - .5)*f.nx*f.dx, d/12.*f.ze[f.nz], O); distance = std::min(distance, far(P, O)); }
-    const double h = spacing > 0 ? spacing : std::min(2.5, distance/5); _R.setup(r, h); _S.setup(f, h);
+    distance = std::min(_R.setup(r, f, spacing), _S.setup(f, r, spacing));
     const Patch a = {0, (int)_R.x.size(), 0, (int)_R.z.size()}, b = {0, (int)_S.x.size(), 0, (int)_S.z.size()}; divide(a, b);
     std::sort(_b.begin(), _b.end(), [](const Block &p, const Block &q) { return p.r.n()*p.s.n() > q.r.n()*q.s.n(); });
-    parfor(nThreads(), [&](int p, int q) { for (int w = p; w < q; w++) for (size_t k = w; k < _b.size(); k += nThreads()) compress(el, _b[k], tol); });
+    vec rms; double count = 0;                             // root mean square entry of each block, from nine of them, and the median over all entries
+    for (const Block &k : _b) { double m = 0; for (int c = 0; c < 9; c++) { double t, g; entry(el, k, (k.r.n() - 1)*(c % 3)/2, (k.s.n() - 1)*(c/3)/2, t, g); m += (t*t + g*g)/18; } rms.push_back(sqrt(m)); count += (double)k.r.n()*k.s.n(); }
+    std::vector<int> order(_b.size()); for (size_t k = 0; k < order.size(); k++) order[k] = k; std::sort(order.begin(), order.end(), [&](int p, int q) { return rms[p] < rms[q]; });
+    double typical = 0, sum = 0; for (int k : order) { sum += (double)_b[k].r.n()*_b[k].s.n(); typical = rms[k]; if (sum > count/2) break; }
+    parfor(nThreads(), [&](int p, int q) { for (int w = p; w < q; w++) for (size_t k = w; k < _b.size(); k += nThreads()) compress(el, _b[k], tol*std::max(typical, rms[k])); });
   }
   int rank() const { int s = 0; for (auto &b : _b) s = std::max(s, b.rank); return s; }
   int blocks() const { return _b.size(); }
@@ -251,32 +256,34 @@ public:
   }
 
 private:
-  // adaptive cross approximation with partial pivoting; rows: shear at the nodes, then normal stress; columns: slip of one cell at a node, per km of down-dip size
-  void compress(const Elasticity &el, Block &b, double tol) const {
-    const int nr = b.r.x1 - b.r.x0, ns1 = b.s.x1 - b.s.x0, half = b.r.n(), M = 2*half, N = b.s.n(); vec A, B;
-    auto entry = [&](int i, int j, double &t, double &s) { double P[3]; _r.point(_R.x[b.r.x0 + i % nr], _R.z[b.r.z0 + i/nr], P); const double x = _S.x[b.s.x0 + j % ns1]; const int k = _S.row[b.s.z0 + j/ns1];
-      traction(el, _r, P, _f, x - .5*_f.dx, x + .5*_f.dx, _f.ze[k], _f.ze[k+1], t, s); const double H = _f.ze[k+1] - _f.ze[k]; t /= H; s /= H; };
-    std::vector<char> usedR(M, 0), usedC(N, 0); vec a(N), c(M); double norm2 = 0; int row = half/2, small = 0; unsigned long long seed = 1;
+  // stress at node i of the receiving patch from slip at node j of the other, per km of down-dip size: shear and normal
+  void entry(const Elasticity &el, const Block &b, int i, int j, double &t, double &s) const {
+    const int nr = b.r.x1 - b.r.x0, ns = b.s.x1 - b.s.x0; double P[3]; _r.point(_R.x[b.r.x0 + i % nr], _R.z[b.r.z0 + i/nr], P); const double x = _S.x[b.s.x0 + j % ns]; const int k = _S.row[b.s.z0 + j/ns];
+    traction(el, _r, P, _f, x - .5*_f.dx, x + .5*_f.dx, _f.ze[k], _f.ze[k+1], t, s); const double H = _f.ze[k+1] - _f.ze[k]; t /= H; s /= H; }
+
+  // adaptive cross approximation with partial pivoting; rows: shear at the nodes, then normal stress; stops when the terms and some rows picked at random are below the error allowed
+  void compress(const Elasticity &el, Block &b, double allowed) const {
+    const int half = b.r.n(), M = 2*half, N = b.s.n(); const double small2 = allowed*allowed*M*N; vec A, B;
+    std::vector<char> usedR(M, 0), usedC(N, 0); vec a(N), c(M); int row = half/2, small = 0; unsigned long long seed = 1;
     for (int k = 0; k < std::min(M, N); k++) {
-      for (int j = 0; j < N; j++) { double t, s; entry(row % half, j, t, s); a[j] = row < half ? t : s; }
+      for (int j = 0; j < N; j++) { double t, s; entry(el, b, row % half, j, t, s); a[j] = row < half ? t : s; }
       for (int l = 0; l < b.rank; l++) { const double g = A[(size_t)l*M + row]; for (int j = 0; j < N; j++) a[j] -= g*B[(size_t)l*N + j]; }
       usedR[row] = 1; int col = -1; for (int j = 0; j < N; j++) if (!usedC[j] && (col < 0 || fabs(a[j]) > fabs(a[col]))) col = j;
       if (col < 0) break;
       if (fabs(a[col]) > 1e-300) {
         const double piv = a[col]; for (double &x : a) x /= piv; usedC[col] = 1;
-        for (int i = 0; i < half; i++) entry(i, col, c[i], c[i + half]);
+        for (int i = 0; i < half; i++) entry(el, b, i, col, c[i], c[i + half]);
         for (int l = 0; l < b.rank; l++) { const double g = B[(size_t)l*N + col]; for (int i = 0; i < M; i++) c[i] -= g*A[(size_t)l*M + i]; }
         double na = 0, nc = 0; for (double x : a) na += x*x; for (double x : c) nc += x*x;
-        for (int l = 0; l < b.rank; l++) { double p = 0, q = 0; for (int i = 0; i < M; i++) p += A[(size_t)l*M + i]*c[i]; for (int j = 0; j < N; j++) q += B[(size_t)l*N + j]*a[j]; norm2 += 2*p*q; }
-        norm2 += na*nc; A.insert(A.end(), c.begin(), c.end()); B.insert(B.end(), a.begin(), a.end()); b.rank++;
-        small = na*nc < tol*tol*norm2 ? small + 1 : 0;
+        A.insert(A.end(), c.begin(), c.end()); B.insert(B.end(), a.begin(), a.end()); b.rank++;
+        small = na*nc < small2 ? small + 1 : 0;
         if (small >= 3) {                                  // converged? Symmetric pairs of faults can hide whole families of rows: look at some at random
           double worst = 0, sum = 0; int at = -1, n = 0; vec e(N);
           for (int k2 = 0; k2 < 16; k2++) { seed = seed*6364136223846793005ULL + 1442695040888963407ULL; const int i = (int)((seed >> 33) % M); if (usedR[i]) continue;
-            for (int j = 0; j < N; j++) { double t, s; entry(i % half, j, t, s); e[j] = i < half ? t : s; }
+            for (int j = 0; j < N; j++) { double t, s; entry(el, b, i % half, j, t, s); e[j] = i < half ? t : s; }
             for (int l = 0; l < b.rank; l++) { const double g = A[(size_t)l*M + i]; for (int j = 0; j < N; j++) e[j] -= g*B[(size_t)l*N + j]; }
             double q = 0; for (double x : e) q += x*x; sum += q; n++; if (q > worst) { worst = q; at = i; } }
-          if (n == 0 || sum/n*M < tol*tol*norm2) break;
+          if (n == 0 || sum/n*M < small2) break;
           small = 0; row = at; continue;
         }
       }
