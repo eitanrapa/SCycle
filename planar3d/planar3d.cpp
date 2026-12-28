@@ -194,7 +194,7 @@ int main(int argc, char **argv)
     if (line) { tSeries = t; fprintf(fs, "%ld,%.9f", step, t/YEAR);
       for (int k = 0; k < nf; k++) { const Fault &g = m.f[k]; double pot = 0, s10 = 0, w10 = 0, rt = 0, wr = 0, ta = 0, si = 0, w = 0; for (int r = 0; r < g.nz; r++) { const double z = g.top + g.zc[r]*g.sd; for (int i = 0; i < g.nx; i++) { const int c = g.first + r*g.nx + i; const double A = m.area[c]; pot += A*1e6*(m.V[c] + m.Vc[c]); if (z > 9 && z < 11) { s10 += A*y[m.oSlip + c]; w10 += A; } if (z > 24 && z < 26) { rt += A*(m.V[c] + m.Vc[c]); wr += A; } if (z > 2 && z < 18) { ta += A*y[m.oTau + c]; si += A*y[m.oSig + c]; w += A; } } }
         fprintf(fs, ",%.4e,%.4e,%.5f,%.4e,%.5f,%.5f,%.5f", vmax[k], pot, w10 > 0 ? s10/w10 : 0, wr > 0 ? rt/wr : 0, w > 0 ? ta/w : 0, w > 0 ? si/w : 0, y[m.oExt + k]); } fprintf(fs, "\n"); if (step % 200 == 0) fflush(fs); }
-    if (step % 1000 == 0) { printf("%ld: %.4f yr, dt %.3e s, V", step, t/YEAR, h); for (double v : vmax) printf(" %.2e", v); printf("\n"); fflush(stdout); }
+    if (step % 1000 == 0) { printf("%ld: %.4f yr, dt %.3e s, V", step, t/YEAR, h); for (double v : vmax) printf(" %.2e", v); printf("\n"); fflush(stdout); fflush(fs); }
     if (step % chk == 0) { fflush(fs); checkpoint(); }
   }
   fclose(fe); fclose(fs); fclose(fd); checkpoint(); printf("%s at step %ld, %.4f yr: %ld rejected steps, %ld evaluations, %ld events\n", stopSignal ? "STOPPED by a signal" : "finished", step, t/YEAR, rejected, m.evaluations, events);
