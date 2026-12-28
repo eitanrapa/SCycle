@@ -11,9 +11,9 @@
  *   dsig/dt = N (V + Vc - Ve) + load - (sig - sig0)/T
  *
  * Beyond its ends and below, each fault goes on at the rate Ve of its exterior. loading = backslip: Ve = plateRate (one fault). loading = plates:
- * the exterior slips after the fault itself with the time constant exteriorTime, so nothing fixes how the faults share the motion: beyond the ends every depth after the
- * fault's mean slip at that depth (exteriorByDepth = 0: all of it after the mean of the whole fault, which pushes at the locked ends of a fault whose root creeps), below
- * after the mean of the whole fault. Two plates, plateWidth across together, move past each other at plateRate and are strained by what the exteriors do not take up. Faults
+ * the exterior slips after the fault itself with the time constant exteriorTime, so nothing fixes how the faults share the motion: beyond each end every depth after the
+ * mean slip at that depth of the nearer half (exteriorBySide = 0: of the whole length, which moves the ground beyond one half when the other breaks; exteriorByDepth = 0: all
+ * of it after the mean of the whole fault, which pushes at the locked ends of a fault whose root creeps), below after the mean of the whole fault. Two plates, plateWidth across together, move past each other at plateRate and are strained by what the exteriors do not take up. Faults
  * at an angle to the plates also move them together or apart. The stress P across the plates that this builds up squeezes or opens the faults and, on a fault at an angle, also
  * drives it or holds it back. The crust yields: P, and the normal stress on the faults, relax with the time constant relaxNormal (0: never).
  *
@@ -69,15 +69,15 @@ static void movingSum(const double *x, const double *w, int m, int n, double *s)
 
 struct Model
 {
-  Elasticity el; std::vector<Fault> f, endless; std::vector<std::shared_ptr<SelfOperator>> self, line;   // endless, line: the same rows without end along strike
-  bool byDepth = true; std::vector<int> rowOf, firstRow; vec ve; int nRows = 0;   // row of a cell over all faults, first row of a fault, rate of the exterior at each row and then below each fault
+  Elasticity el; std::vector<Fault> f; std::vector<std::shared_ptr<SelfOperator>> self; std::vector<std::shared_ptr<EndsOperator>> ends;
+  bool byDepth = true, bySide = true; std::vector<int> firstRow; vec ve; int nRows = 0;   // first row of a fault among all; rate of the exterior beyond the left end (x < 0) at each row, beyond the right end at each row, below each fault
  std::vector<std::unique_ptr<CrossOperator>> cross; std::vector<int> pairR, pairF;
   int N = 0, nBand = 0, nRoot = 0; double eta, f0, v0, plate, width, extTime, relax, creepN, beta = 0, gammaF = 1, tauC = 1, healT = 1, healD = 1; bool plates, fabric = false, cohesive = false, creeps = false;
   vec a, b, Dc, sig0, G, Cmax, area, total;                // per cell; area/total: weight in the fault's mean
   std::vector<int> owner, root, rootOf;                    // fault of a cell; index among the root cells (-1: none), and back
   vec Gb, avg; int avgHalf = 0;                            // creep coefficient of each point across the root times its width; weights of the strain-rate average
   double dy = 0; long evaluations = 0; mutable std::vector<double> V, Vc, U, T, S;
-  // offsets in the state vector: psi, tau, sig, slip, then the exterior slip of each row and fault, P, C, Phi
+  // offsets in the state vector: psi, tau, sig, slip, then the exterior slip in the order of ve, P, C, Phi
   int oPsi, oTau, oSig, oSlip, oExt, oP, oC, oPhi, size;
 
   // Rows much taller than the cells are long: groups of cells along strike, about as long as the row is tall, move as one. Narrow cells in the weak rock
@@ -85,11 +85,11 @@ struct Model
   struct Group { int first, n; }; std::vector<Group> groups;
   void average(double *q) const { for (const Group &g : groups) { double s = 0; for (int i = 0; i < g.n; i++) s += q[g.first + i]; s /= g.n; for (int i = 0; i < g.n; i++) q[g.first + i] = s; } }
 
-  void layout() { oPsi = 0; oTau = N; oSig = 2*N; oSlip = 3*N; oExt = 4*N; oP = oExt + nRows + f.size(); oC = oP + 1; oPhi = oC + (cohesive ? N : 0); size = oPhi + (fabric ? nRoot*nBand : 0); V.resize(N); Vc.assign(N, 0.); U.resize(N); T.resize(N); S.resize(N); }
+  void layout() { oPsi = 0; oTau = N; oSig = 2*N; oSlip = 3*N; oExt = 4*N; oP = oExt + 2*nRows + f.size(); oC = oP + 1; oPhi = oC + (cohesive ? N : 0); size = oPhi + (fabric ? nRoot*nBand : 0); V.resize(N); Vc.assign(N, 0.); U.resize(N); T.resize(N); S.resize(N); }
 
   void rates(const vec &y, vec &d)
   {
-    evaluations++; const double *psi = &y[oPsi], *tau = &y[oTau], *sig = &y[oSig]; const int nf = f.size(); ve.assign(nRows + nf, plate);
+    evaluations++; const double *psi = &y[oPsi], *tau = &y[oTau], *sig = &y[oSig]; const int nf = f.size(), below = 2*nRows; ve.assign(below + nf, plate);
     static vec dVt; dVt.resize(N);
     parfor(N, [&](int p, int q) { double e[512];
       for (int i0 = p; i0 < q; i0 += 256) { const int n = std::min(256, q - i0);
@@ -113,20 +113,21 @@ struct Model
     // the exteriors, and the plates between them
     double Sxy = 0, Syy = 0, Pyy = 0;                      // rates of the plates' stress; Pyy: that across them with the yielding, which the shear stress feels (in the normal stress it is in its own term)
     if (plates) { double along = 0, across = 0;
-      for (int k = 0; k < nf; k++) { double all = 0; const int nx = f[k].nx, nz = f[k].nz, b = nRows + k; auto rate = [&](double now, int e) { return extTime > 0 ? (now - y[oExt + e])/extTime : now; };   // now: slip, or its rate where the exterior follows at once
-        for (int r = 0; r < nz; r++) { const int o = f[k].first + r*nx; double m = 0; if (extTime > 0) for (int i = o; i < o + nx; i++) m += y[oSlip + i]; else for (int i = o; i < o + nx; i++) m += V[i] + Vc[i]; all += area[o]*m; ve[firstRow[k] + r] = rate(m/nx, firstRow[k] + r); }
-        ve[b] = rate(all/total[k], b); if (!byDepth) for (int r = 0; r < nz; r++) ve[firstRow[k] + r] = ve[b];
+      for (int k = 0; k < nf; k++) { double all = 0; const int nx = f[k].nx, nz = f[k].nz, b = below + k, half = (nx + 1)/2; auto rate = [&](double now, int e) { return extTime > 0 ? (now - y[oExt + e])/extTime : now; };   // now: slip, or its rate where the exterior follows at once
+        for (int r = 0; r < nz; r++) { const int o = f[k].first + r*nx, e = firstRow[k] + r; auto sum = [&](int i0, int i1) { double m = 0; if (extTime > 0) for (int i = o + i0; i < o + i1; i++) m += y[oSlip + i]; else for (int i = o + i0; i < o + i1; i++) m += V[i] + Vc[i]; return m; };
+          double left = sum(0, nx/2), right = sum(half, nx); const double middle = sum(nx/2, half), m = left + middle + right; all += area[o]*m; left = bySide ? (left + middle)/half : m/nx; right = bySide ? (right + middle)/half : m/nx;   // a cell in the middle counts on both sides
+          ve[e] = rate(left, e); ve[nRows + e] = rate(right, nRows + e); }
+        ve[b] = rate(all/total[k], b); if (!byDepth) for (int r = 0; r < nz; r++) ve[firstRow[k] + r] = ve[nRows + firstRow[k] + r] = ve[b];
         along += ve[b]*f[k].t[0]; across += ve[b]*f[k].t[1]; }
       std::copy(ve.begin(), ve.end(), &d[oExt]);
       Sxy = el.mu*(plate - along)/width; Syy = -2*el.mu/(1 - el.nu)*across/width; Pyy = relax > 0 ? Syy - y[oP]/relax : Syy; }                   // GPa m/km = MPa; no strain along the plates, free top and base
     else std::copy(ve.begin(), ve.end(), &d[oExt]);
 
     d[oP] = Pyy;
-    // The whole plane of a fault sliding at the rate below it: no stress. To that add rows without end at the rest of the exterior's rate, and in the rectangle what is left.
-    parfor(N, [&](int p, int q) { for (int i = p; i < q; i++) { U[i] = V[i] + Vc[i] - ve[rowOf[i]]; T[i] = S[i] = 0; } });
-    const bool rows = plates && byDepth; std::vector<vec> R(nf); if (rows) for (int k = 0; k < nf; k++) for (int r = 0; r < f[k].nz; r++) R[k].push_back(ve[firstRow[k] + r] - ve[nRows + k]);
-    for (int k = 0; k < nf; k++) { self[k]->apply(&U[f[k].first], &T[f[k].first], &S[f[k].first]);
-      if (rows) { vec t(f[k].nz, 0.); line[k]->apply(R[k].data(), t.data(), NULL); for (int r = 0; r < f[k].nz; r++) for (int i = 0; i < f[k].nx; i++) T[f[k].first + r*f[k].nx + i] += t[r]; } }
+    // The whole plane of a fault sliding at the rate below it: no stress. To that add what the cells, and the rows beyond the ends, slide faster.
+    parfor(N, [&](int p, int q) { for (int i = p; i < q; i++) { U[i] = V[i] + Vc[i] - ve[below + owner[i]]; T[i] = S[i] = 0; } });
+    const bool rows = plates && byDepth; std::vector<vec> R(nf); if (rows) for (int k = 0; k < nf; k++) for (int side = 0; side < 2; side++) for (int r = 0; r < f[k].nz; r++) R[k].push_back(ve[side*nRows + firstRow[k] + r] - ve[below + k]);
+    for (int k = 0; k < nf; k++) { double *t = &T[f[k].first], *s = &S[f[k].first]; self[k]->apply(&U[f[k].first], t, s); if (rows) ends[k]->apply(R[k].data(), t, s); }
     for (size_t c = 0; c < cross.size(); c++) cross[c]->apply(&U[f[pairF[c]].first], &T[f[pairR[c]].first], &S[f[pairR[c]].first], rows ? R[pairF[c]].data() : NULL);
     average(T.data()); average(S.data());
 
@@ -171,7 +172,7 @@ int main(int argc, char **argv)
   nThreads() = (int)in.num("threads", 1); m.el.mu = in.num("mu", 30); m.el.nu = in.num("nu", .25); const double rho = in.num("rho", 3);
   m.eta = 0.5*sqrt(m.el.mu*rho); m.f0 = in.num("f0", .6); m.v0 = in.num("v0", 1e-6); m.plate = in.num("plateRate", 1e-9);
   const std::string loading = in.text("loading", "plates"); if (loading != "plates" && loading != "backslip") die("loading = plates | backslip"); m.plates = loading == "plates";
-  m.width = in.num("plateWidth", 200); m.extTime = in.num("exteriorTime", 100)*YEAR; m.byDepth = in.num("exteriorByDepth", 1) != 0; m.relax = in.num("relaxNormal", 1000)*YEAR; m.creepN = in.num("creepN", 3);
+  m.width = in.num("plateWidth", 200); m.extTime = in.num("exteriorTime", 100)*YEAR; m.byDepth = in.num("exteriorByDepth", 1) != 0; m.bySide = in.num("exteriorBySide", 1) != 0; m.relax = in.num("relaxNormal", 1000)*YEAR; m.creepN = in.num("creepN", 3);
   const double tol = in.num("tolerance", 1e-4), tmax = in.num("maxTime")*YEAR, every = in.num("seriesEvery", .5)*YEAR, vOn = in.num("eventStart", 1e-2), vOff = in.num("eventEnd", 1e-3); const long maxSteps = (long)in.num("maxSteps", 1e12), chk = (long)in.num("strideCheckpoint", 5000);
   const double bandWidth = in.num("bandWidth", 2), bandTaper = in.num("bandTaper", .5), bandFactor = in.num("bandFactor", 1000), avgWidth = in.num("fabric_averageWidth", .1); m.nBand = (int)in.num("bandPoints", 30);
   m.beta = in.num("fabric_beta", 0); m.gammaF = in.num("fabric_gammaF", 1); m.tauC = in.num("fabric_tauC", 1); m.fabric = m.beta > 0; m.healT = in.num("cohesion_tauHeal", 0); m.healD = in.num("cohesion_Dheal", 1); m.cohesive = m.healT > 0;
@@ -179,23 +180,23 @@ int main(int argc, char **argv)
   std::istringstream names(in.text("faults")); std::string name;
   while (names >> name) { Fault g; g.name = name; auto key = [&](const char *k, double def) { return in.num(name + "_" + k, in.num(k, def)); };
     g.x0 = key("x0", 0); g.y0 = key("y0", 0); g.top = key("top", 0); g.strike = key("strike", 0); g.dip = key("dip", 90); g.nx = (int)key("nx", 0); g.nz = (int)key("nz", 0); g.dx = key("dx", 0); if (g.nx < 1 || g.nz < 1 || g.dx <= 0) die("missing nx, nz or dx");
-    g.ze = readField(dir + "/" + name + "_ze.f64", g.nz + 1); g.first = m.N; g.setup(); m.N += g.cells(); m.firstRow.push_back(m.nRows); m.nRows += g.nz; m.f.push_back(g); g.nx = 1; g.dx = 2*ENDLESS; m.endless.push_back(g); }
+    g.ze = readField(dir + "/" + name + "_ze.f64", g.nz + 1); g.first = m.N; g.setup(); m.N += g.cells(); m.firstRow.push_back(m.nRows); m.nRows += g.nz; m.f.push_back(g); }
   const int nf = m.f.size(), N = m.N; if (!nf) die("missing key: faults"); if (!m.plates && nf > 1) die("loading = backslip is for one fault: it would fix how several share the motion");
   auto field = [&](const char *k, bool optional) { vec v; for (const Fault &g : m.f) { vec w = readField(dir + "/" + g.name + "_" + k + ".f64", g.cells(), optional); if (w.empty()) w.assign(g.cells(), 0.); v.insert(v.end(), w.begin(), w.end()); } return v; };
   m.a = field("a", false); m.b = field("b", false); m.Dc = field("Dc", false); m.sig0 = field("sN", false); m.G = field("creep", true); vec band = field("band", true), Ared = field("creepA", true); if (m.cohesive) m.Cmax = field("Cmax", false);
   vec tau0 = field("tau", false), psi0 = field("psi", false), sin0 = field("cohesion", true);
   for (const Fault &g : m.f) for (int r = 0; r < g.nz; r++) { const int n = (int)((g.ze[r+1] - g.ze[r])/g.dx + 1e-9), k = n > 1 ? std::max(1, (int)std::lround((double)g.nx/n)) : 0; for (int j = 0; j < k; j++) { const int a = (int)((long)g.nx*j/k), b = (int)((long)g.nx*(j + 1)/k); m.groups.push_back({g.first + r*g.nx + a, b - a}); } }
   for (vec *q : {&m.a, &m.b, &m.Dc, &m.sig0, &m.G, &tau0, &psi0, &sin0, &m.Cmax, &band, &Ared}) if (!q->empty()) m.average(q->data());
-  m.owner.resize(N); m.rowOf.resize(N); m.area.resize(N); m.total.assign(nf, 0.); m.root.assign(N, -1); for (int k = 0; k < nf; k++) for (int i = 0; i < m.f[k].cells(); i++) { const int c = m.f[k].first + i, r = i/m.f[k].nx; m.owner[c] = k; m.rowOf[c] = m.firstRow[k] + r; m.area[c] = m.f[k].dx*(m.f[k].ze[r+1] - m.f[k].ze[r]); m.total[k] += m.area[c]; }
+  m.owner.resize(N); m.area.resize(N); m.total.assign(nf, 0.); m.root.assign(N, -1); for (int k = 0; k < nf; k++) for (int i = 0; i < m.f[k].cells(); i++) { const int c = m.f[k].first + i, r = i/m.f[k].nx; m.owner[c] = k; m.area[c] = m.f[k].dx*(m.f[k].ze[r+1] - m.f[k].ze[r]); m.total[k] += m.area[c]; }
   m.dy = (0.5*bandWidth + bandTaper)/m.nBand; auto ramp = [](double x) { x = std::min(1., std::max(0., x)); return .5*(1 - cos(M_PI*x)); };
   for (int i = 0; i < N; i++) { if (m.G[i] > 0 || band[i] > 0) m.creeps = true; if (band[i] > 0) { m.root[i] = m.nRoot++; m.rootOf.push_back(i); for (int j = 0; j < m.nBand; j++) m.Gb.push_back(2*m.dy*1e3*Ared[i]*pow(bandFactor, band[i]*ramp((0.5*bandWidth + bandTaper - (j + .5)*m.dy)/bandTaper))); } }   // both sides of the root
   if (m.fabric && avgWidth > 0) { m.avgHalf = (int)std::ceil(4*avgWidth/m.dy); double s = 0; for (int k = -m.avgHalf; k <= m.avgHalf; k++) { m.avg.push_back(exp(-.5*pow(k*m.dy/avgWidth, 2))); s += m.avg.back(); } for (double &w : m.avg) w /= s; } else m.avg.assign(1, 1.);
   const double spacing = in.num("nodeSpacing", 0), blockTol = in.num("blockTolerance", 1e-3); in.unread(); m.layout();
 
   for (int k = 0; k < nf; k++) { std::shared_ptr<SelfOperator> s; for (auto &q : m.self) if (q->same(m.f[k])) s = q; if (!s) s.reset(new SelfOperator(m.el, m.f[k])); m.self.push_back(s); }
-  for (int k = 0; k < nf; k++) { std::shared_ptr<SelfOperator> s; for (auto &q : m.line) if (q->same(m.endless[k])) s = q; if (!s) s.reset(new SelfOperator(m.el, m.endless[k])); m.line.push_back(s); }
+  if (m.plates && m.byDepth && !wantTransfer) for (int k = 0; k < nf; k++) { std::shared_ptr<EndsOperator> s; for (int j = 0; j < k; j++) if (m.self[j] == m.self[k]) s = m.ends[j]; if (!s) s.reset(new EndsOperator(m.el, m.f[k])); m.ends.push_back(s); }
   for (int r = 0; r < nf; r++) for (int s = 0; s < nf; s++) if (r != s) { m.cross.emplace_back(new CrossOperator(m.el, m.f[r], m.f[s], blockTol, spacing)); m.pairR.push_back(r); m.pairF.push_back(s); }
-  mkdir(out.c_str(), 0755); double mb = 0; for (size_t k = 0; k < m.self.size(); k++) if (std::find(m.self.begin(), m.self.begin() + k, m.self[k]) == m.self.begin() + k) mb += m.self[k]->megabytes(); for (auto &c : m.cross) mb += c->megabytes();
+  mkdir(out.c_str(), 0755); double mb = 0; for (size_t k = 0; k < m.self.size(); k++) if (std::find(m.self.begin(), m.self.begin() + k, m.self[k]) == m.self.begin() + k) mb += m.self[k]->megabytes() + (k < m.ends.size() ? m.ends[k]->megabytes() : 0); for (auto &c : m.cross) mb += c->megabytes();
   printf("%d cells on %d faults, %d root cells%s%s; stress operators %.0f MB", N, nf, m.nRoot, m.fabric ? ", fabric" : "", m.cohesive ? ", cohesion" : "", mb); if (nf > 1) printf(", faults %.1f km apart at the closest, rank up to %d", m.cross[0]->distance, m.cross[0]->rank()); printf("\n");
 
   if (wantTransfer) return transfer(m, out, argc == 4 ? atof(argv[3]) : m.f0);
@@ -239,7 +240,7 @@ int main(int argc, char **argv)
           if (A > 0) { events++; fprintf(fe, "%ld,%s,%.6f,%.2f,%.4f,%.2f,%.2f,%.4e,%.3f,%.1f,%.1f,%.3f,%.3f,%.3f,%.4f\n", events, g.name.c_str(), e.t0/YEAR, t - e.t0, e.peak, g.xs((e.cell - g.first) % g.nx), g.top + g.zc[(e.cell - g.first)/g.nx]*g.sd, M0, (log10(M0) - 9.05)/1.5, A, (hi - lo + 1)*g.dx, As/A, big, dt/A, ds/A); fflush(fe); fwrite(s.data(), 4, s.size(), fd); fflush(fd); } } } }
     if (line) { tSeries = t; fprintf(fs, "%ld,%.9f", step, t/YEAR);
       for (int k = 0; k < nf; k++) { const Fault &g = m.f[k]; double pot = 0, s10 = 0, w10 = 0, rt = 0, wr = 0, ta = 0, si = 0, w = 0; for (int r = 0; r < g.nz; r++) { const double z = g.top + g.zc[r]*g.sd; for (int i = 0; i < g.nx; i++) { const int c = g.first + r*g.nx + i; const double A = m.area[c]; pot += A*1e6*(m.V[c] + m.Vc[c]); if (z > 9 && z < 11) { s10 += A*y[m.oSlip + c]; w10 += A; } if (z > 24 && z < 26) { rt += A*(m.V[c] + m.Vc[c]); wr += A; } if (z > 2 && z < 18) { ta += A*y[m.oTau + c]; si += A*y[m.oSig + c]; w += A; } } }
-        fprintf(fs, ",%.4e,%.4e,%.5f,%.4e,%.5f,%.5f,%.5f", vmax[k], pot, w10 > 0 ? s10/w10 : 0, wr > 0 ? rt/wr : 0, w > 0 ? ta/w : 0, w > 0 ? si/w : 0, y[m.oExt + m.nRows + k]); } fprintf(fs, "\n"); if (step % 200 == 0) fflush(fs); }
+        fprintf(fs, ",%.4e,%.4e,%.5f,%.4e,%.5f,%.5f,%.5f", vmax[k], pot, w10 > 0 ? s10/w10 : 0, wr > 0 ? rt/wr : 0, w > 0 ? ta/w : 0, w > 0 ? si/w : 0, y[m.oExt + 2*m.nRows + k]); } fprintf(fs, "\n"); if (step % 200 == 0) fflush(fs); }
     if (step % 1000 == 0) { printf("%ld: %.4f yr, dt %.3e s, V", step, t/YEAR, h); for (double v : vmax) printf(" %.2e", v); printf("\n"); fflush(stdout); fflush(fs); }
     if (step % chk == 0) { fflush(fs); checkpoint(); }
   }

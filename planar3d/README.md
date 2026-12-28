@@ -59,6 +59,7 @@ published: the first unclamped the part of the Çardak fault where the second be
 | `loading` | `plates`: see below; `backslip`: one fault that slides at `plateRate` everywhere outside the rectangle |
 | `plateRate`, `plateWidth`, `exteriorTime` | m/s, km, years (1e-9, 200, 100) |
 | `exteriorByDepth` | 1: beyond its ends a fault goes on at each depth's own rate; 0: at one rate for all depths, as in runs before 2026-12-28 (1) |
+| `exteriorBySide` | 1: beyond each end a fault goes on after its nearer half; 0: on both sides after its whole length (1) |
 | `relaxNormal` | time constant with which the normal stress returns to its initial value, and with which the stress across the plates relaxes (years, 1000; 0: never) |
 | `creepN`, `bandWidth`, `bandTaper`, `bandFactor`, `bandPoints` | the root: exponent, width and edge (km), weakening of the prefactor, points across half of it (3, 2, 0.5, 1000, 30) |
 | `fabric_beta`, `fabric_gammaF`, `fabric_tauC`, `fabric_averageWidth` | the fabric law of SCycle (off; seconds, km) |
@@ -71,9 +72,10 @@ the cell's temperature), `band` (0 to 1: how much of the weakening applies), `cr
 ## The loading of several faults
 
 Nothing should fix how the faults share the plate motion, since that is the question. Beyond its ends and below, each fault goes on sliding
-after its own slip with the time constant `exteriorTime`: beyond the ends every depth follows the fault's mean slip at that depth, and all below
-follows the mean of the whole fault. So the ends of a quiet fault stay locked where the fault is locked. With one rate for all depths they are
-driven at the average of locked and creeping parts, which makes a quiet fault break from its ends. What the exteriors do not
+after its own slip with the time constant `exteriorTime`: beyond each end every depth follows the mean slip at that depth of the nearer half, and
+all below follows the mean of the whole fault. So the ends of a quiet fault stay locked where the fault is locked. With one rate for all depths they are
+driven at the average of locked and creeping parts, which makes a quiet fault break from its ends; with one rate for both sides, the ground beyond one half of a fault
+moves when the other half breaks, and sets it off. What the exteriors do not
 take up of the plate motion strains the two plates, `plateWidth` across together. A fault that takes all of the motion therefore loads the
 other one no further, as in SCycle's plate. A fault at an angle to the plate motion also moves the plates together or apart. That loads the
 normal stress, holds the fault back and drives one turned the other way. It would grow without limit in elastic rock; `relaxNormal` stands for the crust yielding.
