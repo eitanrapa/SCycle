@@ -14,7 +14,11 @@
  * The field of a rectangle is the sum of four corner terms (Chinnery's notation),
  *     f(xi1, eta1) - f(xi1, eta2) - f(xi2, eta1) + f(xi2, eta2),
  * and okadaCorner gives one of them, so that cells of a regular grid can share their corners.
+ *
+ * On the line that carries an edge on beyond its ends two of the four have terms without limit, which cancel. They are dropped there, as in Okada's DC3D, within LINE of it: by the
+ * distance from the line, which is the same for both corners. DC3D goes by R + eta (or R + xi), which is not: half a millimetre off the line one corner could drop them and the other keep them.
  */
+static const double LINE = 1e-8;                           // km. Closer than cells ever are by design, farther than rounding puts what should be on the line
 
 // out[0..2]: displacement; out[3..5], [6..8], [9..11]: its derivatives with x, y, z. For unit right-lateral slip.
 inline void okadaCorner(double alpha, double sd, double cd, double top, double xi, double y, double z, double d, double out[12])
@@ -26,7 +30,7 @@ inline void okadaCorner(double alpha, double sd, double cd, double top, double x
     const double D = image ? top - z : top + z;
     const double p = y*cd + D*sd, q0 = y*sd - D*cd;
     const double et = p + d;                            // the edge lies d down dip: aw = -d
-    const double q = std::fabs(q0) < 1e-9*(std::fabs(xi) + std::fabs(et)) ? 0. : q0;
+    const double q = std::fabs(q0) < LINE ? 0. : q0;
     const double xi2 = xi*xi, et2 = et*et, q2 = q*q, R2 = xi2 + et2 + q2, R = std::sqrt(R2), R3 = R*R2, R5 = R3*R2;
     const double yt = et*cd + q*sd, dt = et*sd - q*cd;
     const double tt = q == 0 ? 0 : std::atan(xi*et/(q*R));
@@ -34,8 +38,8 @@ inline void okadaCorner(double alpha, double sd, double cd, double top, double x
     // R + xi and R + eta without cancellation; terms that are singular on the edges' extensions are dropped there, as in Okada's DC3D
     double X11 = 0, Y11 = 0, Y32 = 0, X53 = 0, Y53 = 0, ale;
     const double rxi = xi < 0 ? (et2 + q2)/(R - xi) : R + xi, ret = et < 0 ? (xi2 + q2)/(R - et) : R + et;
-    if (rxi > 1e-14*R) { X11 = 1/(R*rxi); X53 = (8*R2 + 9*R*xi + 3*xi2)*X11*X11*X11/R2; }
-    if (ret > 1e-14*R) { ale = std::log(ret); Y11 = 1/(R*ret); Y32 = (R + ret)*Y11*Y11/R; Y53 = (8*R2 + 9*R*et + 3*et2)*Y11*Y11*Y11/R2; }
+    if (xi > 0 ? R > 0 : et2 + q2 > LINE*LINE) { X11 = 1/(R*rxi); X53 = (8*R2 + 9*R*xi + 3*xi2)*X11*X11*X11/R2; }
+    if (et > 0 ? R > 0 : xi2 + q2 > LINE*LINE) { ale = std::log(ret); Y11 = 1/(R*ret); Y32 = (R + ret)*Y11*Y11/R; Y53 = (8*R2 + 9*R*et + 3*et2)*Y11*Y11*Y11/R2; }
     else ale = -std::log(R - et);
     (void)X53;
     const double ey = sd/R - yt*q/R3, ez = cd/R + dt*q/R3, fy = dt/R3 + xi2*Y32*sd, fz = yt/R3 + xi2*Y32*cd;
@@ -127,11 +131,11 @@ inline void okadaCorner3(double alpha, double sd, double cd, double top, double 
   const double alp1 = 0.5*(1 - alpha), alp2 = 0.5*alpha, alp3 = (1 - alpha)/alpha, alp4 = 1 - alpha, alp5 = alpha, sdcd = sd*cd, sdsd = sd*sd, cdcd = cd*cd;
   for (int k = 1; k < 3; k++) for (int i = 0; i < 12; i++) out[k][i] = 0;
   for (int image = 0; image < 2; image++) {
-    const double D = image ? top - z : top + z, p = y*cd + D*sd, q0 = y*sd - D*cd, et = p + d, q = std::fabs(q0) < 1e-9*(std::fabs(xi) + std::fabs(et)) ? 0. : q0;
+    const double D = image ? top - z : top + z, p = y*cd + D*sd, q0 = y*sd - D*cd, et = p + d, q = std::fabs(q0) < LINE ? 0. : q0;
     const double xi2 = xi*xi, et2 = et*et, q2 = q*q, R2 = xi2 + et2 + q2, R = std::sqrt(R2), R3 = R*R2, R5 = R3*R2, yt = et*cd + q*sd, dt = et*sd - q*cd, tt = q == 0 ? 0 : std::atan(xi*et/(q*R));
     double X11 = 0, X32 = 0, X53 = 0, Y11 = 0, Y32 = 0, Y53 = 0, alx, ale; const double rxi = xi < 0 ? (et2 + q2)/(R - xi) : R + xi, ret = et < 0 ? (xi2 + q2)/(R - et) : R + et;
-    if (rxi > 1e-14*R) { alx = std::log(rxi); X11 = 1/(R*rxi); X32 = (R + rxi)*X11*X11/R; X53 = (8*R2 + 9*R*xi + 3*xi2)*X11*X11*X11/R2; } else alx = -std::log(R - xi);
-    if (ret > 1e-14*R) { ale = std::log(ret); Y11 = 1/(R*ret); Y32 = (R + ret)*Y11*Y11/R; Y53 = (8*R2 + 9*R*et + 3*et2)*Y11*Y11*Y11/R2; } else ale = -std::log(R - et);
+    if (xi > 0 ? R > 0 : et2 + q2 > LINE*LINE) { alx = std::log(rxi); X11 = 1/(R*rxi); X32 = (R + rxi)*X11*X11/R; X53 = (8*R2 + 9*R*xi + 3*xi2)*X11*X11*X11/R2; } else alx = -std::log(R - xi);
+    if (et > 0 ? R > 0 : xi2 + q2 > LINE*LINE) { ale = std::log(ret); Y11 = 1/(R*ret); Y32 = (R + ret)*Y11*Y11/R; Y53 = (8*R2 + 9*R*et + 3*et2)*Y11*Y11*Y11/R2; } else ale = -std::log(R - et);
     const double ey = sd/R - yt*q/R3, ez = cd/R + dt*q/R3, fy = dt/R3 + xi2*Y32*sd, fz = yt/R3 + xi2*Y32*cd, gy = 2*X11*sd - yt*q*X32, gz = 2*X11*cd + dt*q*X32, hy = dt*q*X32 + xi*q*Y32*sd, hz = yt*q*X32 + xi*q*Y32*cd;
     const double xy = xi*Y11, qx = q*X11, qy = q*Y11;
     const double a[2][12] = {

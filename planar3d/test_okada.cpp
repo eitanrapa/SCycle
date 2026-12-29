@@ -33,6 +33,13 @@ int main()
     printf("%s, dip %g\n", kind[type], dip); check("gradients against differences of the displacement", e1, 1e-5); check("equilibrium: divergence of the stress / stress (1/km)", e2, 1e-4); check("traction at the surface / stress there", e3/big, 1e-11);
     check("jump across the plane: the slip inside, nothing outside", e4, 1e-5); check("displacement 36,000 km away", e5, 1e-6);
   }
+  // on and near the lines that carry the edges on: the field is smooth there, the terms of the formula are not
+  double e7 = 0; for (double dip : {90., 60.}) { const double sd = dip == 90 ? 1 : sin(dip*M_PI/180), cd = dip == 90 ? 0 : cos(dip*M_PI/180), top = 1; for (int line = 0; line < 8; line++) for (double L : {.4, 3., 40.}) {   // 0 to 3: below or above the left or right edge; 4 to 7: beyond the left or right end of the upper or lower edge
+      if ((line == 2 || line == 3) && L*sd > .9) continue; const double x0 = line < 4 ? (line % 2 ? 5 : -5) : (line % 2 ? 5 + L : -5 - L), d0 = line < 2 ? 8 + L : line < 4 ? -L : line < 6 ? 0 : 8;
+      auto at = [&](double u, double q, double s[3][6]) { const double x = line < 4 ? x0 + u : x0, d = line < 4 ? d0 : d0 + u; double g[3][12]; okadaRectangle3(al, sd, cd, top, -5, 5, 0, 8, x, -d*cd + q*sd, -(top + d*sd) - q*cd, g); for (int k = 0; k < 3; k++) stressOf(g[k], la, mu, s[k]); };
+      double want[3][6] = {}, big = 0; for (int k = 0; k < 4; k++) { double t[3][6]; at(k < 2 ? (k ? 1e-3 : -1e-3) : 0, k < 2 ? 0 : k == 2 ? 1e-3 : -1e-3, t); for (int a = 0; a < 3; a++) for (int b = 0; b < 6; b++) want[a][b] += t[a][b]/4; } for (auto &r : want) for (double v : r) big = std::max(big, fabs(v));
+      for (double off = 1e-15; off < 2e-5; off *= 1.7) for (int k = 0; k < 6; k++) { double t[3][6]; at(off*cos(k + .3), off*sin(k + .3), t); for (int a = 0; a < 3; a++) for (int b = 0; b < 6; b++) e7 = std::max(e7, fabs(t[a][b] - want[a][b])/big); } } }
+  printf("near the lines beyond the edges\n"); check("stress against that a metre away on all sides", e7, 1e-3);
   printf("both functions for right-lateral slip\n"); check("largest difference", same, 1e-30);
   double e6 = 0; for (double z : {.3, 3., 9., 20.}) for (double y : {0., .5, 20.}) { double u[12], s[6]; okadaRectangle(al, 1, 0, 0, -1e5, 1e5, 4, 6, 0, y, -z, u); stressOf(u, la, mu, s); auto k = [&](double c) { return (z - c)/((z - c)*(z - c) + y*y); };
     double want = mu/(2*M_PI)*(k(6) - k(4) + k(-4) - k(-6)); e6 = std::max(e6, fabs(s[3] - want)/fabs(want)); }
