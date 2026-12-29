@@ -179,12 +179,13 @@ public:
 
   // the steady flow at the blocks: means over 4 x 12 x 4 points. v is the velocity along strike of the side to the left of strike, so the strain rates are n t and t z. For a bent fault: by the
   // distance from the nearest point of its trace, which goes on straight beyond an open end; what lies beyond a joined end belongs to the other fault
-  void setPattern(const SteadyFlow &s) {
+  // left, right: what the flow on each side of the fault is multiplied by (see sides() in planar3d.cpp)
+  void setPattern(const SteadyFlow &s, double left = 1, double right = 1) {
     const int nb = _g.n(), m = _g.nx > 1 ? 4 : 1; pattern.assign((size_t)6*nb, 0.); for (int b = 0; b < nb; b++) { const int j = b % _g.ny, i = b/_g.ny % _g.nx, r = b/_g.ny/_g.nx; double e[6] = {};
       for (int p = 0; p < m; p++) for (int q = 0; q < 12; q++) { const double x = _g.x(i) + ((p + .5)/m - .5)*_g.dx, y = _g.y(j) + ((q + .5)/12 - .5)*_g.dy; const Frame *o = &_f.col[0]; double d, at = 0;
         if (_f.curved || _f.joined[0] || _f.joined[1]) { double best = 1e99; for (const Frame &c : _f.col) { const double g = pow(x - c.x, 2) + pow(y - c.y, 2); if (g < best) { best = g; o = &c; } } at = (x - o->x)*o->t[0] + (y - o->y)*o->t[1]; if ((o == &_f.col.front() && _f.joined[0] && at < -.5*_f.dx) || (o == &_f.col.back() && _f.joined[1] && at > .5*_f.dx)) continue; }
         d = -(x - o->x)*o->t[1] + (y - o->y)*o->t[0]; double n = 0, v = 0; for (int k = 0; k < 4; k++) { double gd, gz; s.rates(fabs(d), _g.ze[r] + (k + .5)/4*_g.h(r), gd, gz); n += gd; v += d < 0 ? -gz : gz; }
-        n *= 1e-3/(48*m); v *= -1e-3/(48*m); const double c = o->t[0], w = o->t[1]; e[0] -= c*w*n; e[1] += c*w*n; e[3] += (c*c - w*w)*n; e[4] += c*v; e[5] += w*v; }   // u = t v(n.x, z), per m; z up
+        n *= 1e-3/(48*m)*(d < 0 ? right : left); v *= -1e-3/(48*m)*(d < 0 ? right : left); const double c = o->t[0], w = o->t[1]; e[0] -= c*w*n; e[1] += c*w*n; e[3] += (c*c - w*w)*n; e[4] += c*v; e[5] += w*v; }   // u = t v(n.x, z), per m; z up
       for (int a = 0; a < 6; a++) pattern[(size_t)a*nb + b] = e[a]; } }
 };
 #endif
