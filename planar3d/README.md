@@ -41,6 +41,12 @@ A bent fault is given by points, a junction by the ends that meet there:
 python3 planar3d/make_input.py several --offsets 0 0 --trace A -60 0 0 0 60 -20 --trace B 2 0.3 50 30 --joined B:left --law k5 --exterior 1 --flow --out data/planar3d/branch
 ```
 
+**Two different sides.** `--left-viscosity 3 A B` (with `--flow`) gives the rock on the left of the faults A and B (y > 0 for a strike of 0) three times the viscosity of that on the right at the same strain rate; the faults have to follow one another and make one boundary. The steady flow under them then lies almost
+all on the weaker side (n = 3: 1 part in 28 on the stronger). Elastic stiffness stays the same on both sides.
+
+**Motion of the surface.** `--snapshots 0.1 0.5 1 2 5` writes all slip and the flow of the rock at these times (yr) to `snapshots.bin`. `surface_motion.py` turns them into the motion of points at the surface with the Green's functions of [slipsolve](https://github.com/eitanrapa/SlipSolve-Python), for a half-space or
+for the layered crust of a set of its tables, apart for the faults and for the rock: `PYTHONPATH=SLIPSOLVE python3 planar3d/surface_motion.py RUN --points FILE --out OUT.npz [--tables TABLES.npz] [--turned]`. The stresses inside the run stay those of a uniform half-space.
+
 **Starting from a slip model.** `planar3d run.in stress SLIP` turns a slip of every cell (m, doubles, in the order of the other fields) into the change of shear and normal stress on all of them, `stress.f64`.
 `--normal-stress` (50 MPa) sets the stress drop of the earthquakes and `--healing` (5 MPa) what the cohesion of law k5 heals to, so that both can be fitted to slip models and to the dates of earthquakes.
 `--b-scale F` multiplies b by F and lowers a by as much, so that a - b and the stress drop stay but it takes less energy to tear the fault (with `--Dc` times F as well, F squared of it, at the same number of cells per length over which strength drops): without it a rupture cannot run on at the stress that slip models release.

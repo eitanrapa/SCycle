@@ -10,7 +10,7 @@ LIBS     ?= -lcblas -lpthread
 endif
 
 all: bin/planar3d bin/coulomb
-tests: all bin/test_okada bin/test_elastic bin/test_rock bin/test_surface bin/test_oblique bin/test_2d
+tests: all bin/displacement bin/test_okada bin/test_elastic bin/test_rock bin/test_surface bin/test_oblique bin/test_2d
 
 bin/planar3d bin/coulomb bin/test_elastic bin/test_rock bin/test_surface bin/test_oblique: elastic.hpp
 bin/planar3d bin/test_rock: hmatrix.hpp rock.hpp
