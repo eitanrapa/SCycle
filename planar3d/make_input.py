@@ -112,12 +112,12 @@ else:
     a = np.interp(z, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]); b = np.interp(z, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])
     a0, b0 = a, b
     T = np.interp(z, [0, 50, 500], [283.15, 1488.15, 1623.15]); creepA = 1585*np.exp(-41570/T)*q.mantle_visc**(-3*ramp((z - 33)/5)); band = ramp((z - 13)/3)*ramp((q.weak_bottom + .5 - z)/.5)
-    columns = {n: curve([float(v) for v in t], dx, q.round)[0] for n, t in traces.items()}
+    curves = {n: curve([float(v) for v in t], dx, q.round) for n, t in traces.items()}; columns, apart = {n: c[0] for n, c in curves.items()}, {n: c[1] for n, c in curves.items()}
     for n1, n2 in q.through:
-        t = [[float(v) for v in traces[n]] for n in (n1, n2)]; c = curve(t[0] + t[1][2:], dx, q.round)[0]; k = len(columns[n1]); columns[n1], columns[n2] = c[:k], c[k:]
+        t = [[float(v) for v in traces[n]] for n in (n1, n2)]; c, h = curve(t[0] + t[1][2:], dx, q.round); k = len(columns[n1]); columns[n1], columns[n2] = c[:k], c[k:]; apart[n1] = apart[n2] = h
     for name, x0, y0, st, length in faults:
         if name in traces:
-            c = columns[name]; n1 = len(c); put(name, 'trace', c, c.shape)   # cells of dx: the line is stretched by less than half a cell in all
+            c = columns[name]; n1 = len(c); put(name, 'trace', c, c.shape); lines += ['%s_dx = %.15g' % (name, apart[name])]   # as long as they are apart, a little off --dx: a gap of 0.2 m between cells of 500 m, which never slips, would hold the fault back by 0.05 MPa for every metre of slip
         else: n1 = count(length)
         L = n1*dx; x = (np.arange(n1) + .5 - .5*n1)*dx; s = (nz, n1)
         far = np.abs(x)*(((x > 0) | (joined.get(name) not in ('left', 'both'))) & ((x < 0) | (joined.get(name) not in ('right', 'both'))))   # no taper at a joined end
