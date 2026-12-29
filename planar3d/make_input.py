@@ -53,6 +53,7 @@ p.add_argument('--flow-rows', type=float, nargs='+', default=[21, 25, 0, 36, 42,
 p.add_argument('--flow-grid', type=float, nargs=4, default=None, metavar=('NX', 'NY', 'DX', 'DY'), help='blocks along and across the plate motion and their size (km; default 16 x 32 over 200 km across and 40 km more than the faults at each end)')
 p.add_argument('--relax', type=float, default=1000.0, help='relaxation time of the normal stress (yr; 0: never)')
 p.add_argument('--normal-stress', type=float, default=50.0, help='on the faults at the start (MPa); it sets the stress drop of the earthquakes. Not for the benchmarks')
+p.add_argument('--b-scale', type=float, default=1.0, help='b times this, and a less by as much, so that a - b and with it the stress drop stay: less energy to tear the fault (with --Dc times this too: by its square), as real ruptures need')
 p.add_argument('--healing', type=float, default=5.0, help='law k5: what the cohesion heals to in the end (MPa)')
 p.add_argument('--strength', type=float, default=0.0, help='the crust bears this much (MPa) of the push across the plates and of changes of normal stress, and yields, with --relax as its time, only beyond it (0: always)')
 p.add_argument('--exterior', type=float, default=100.0, help='time constant with which each fault, beyond its ends and below, follows its own slip (yr)')
@@ -114,6 +115,7 @@ else:
     ze = np.array(ze); z = .5*(ze[1:] + ze[:-1])[:, None]; nz = z.size; dx = 1e5 if q.two_d else dx; count = lambda length: 1 if q.two_d else int(round(length/dx)); nx = count(faults[0][4])
     ramp = lambda u: .5*(1 - np.cos(np.pi*np.clip(u, 0, 1)))
     a = np.interp(z, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]); b = np.interp(z, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])
+    a, b = np.maximum(a - (1 - q.b_scale)*b, .002), q.b_scale*b
     a0, b0 = a, b
     T = np.interp(z, [0, 50, 500], [283.15, 1488.15, 1623.15]); creepA = 1585*np.exp(-41570/T)*q.mantle_visc**(-3*ramp((z - 33)/5)); band = ramp((z - 13)/3)*ramp((q.weak_bottom + .5 - z)/.5)
     curves = {n: curve([float(v) for v in t], dx, q.round) for n, t in traces.items()}; columns, apart = {n: c[0] for n, c in curves.items()}, {n: c[1] for n, c in curves.items()}
