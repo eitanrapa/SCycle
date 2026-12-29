@@ -3,12 +3,13 @@
 #include <cmath>
 
 /*
- * Strike slip on a rectangle in an elastic half-space: displacement and its gradients at depth
- * (Okada 1992, Bull. Seismol. Soc. Am. 82, 1018-1040, tables 6 to 9, strike-slip rows).
+ * Slip on a rectangle in an elastic half-space, or its opening: displacement and its gradients at depth
+ * (Okada 1992, Bull. Seismol. Soc. Am. 82, 1018-1040, tables 6 to 9).
  *
  * Okada's frame: x along strike, y horizontal to the left of strike, z up (0 at the surface). The
  * plane dips towards -y; its points are (x, -d cos(dip), -(top + d sin(dip))) at down-dip distance d.
- * Slip s > 0 here is right-lateral: the side y > 0 moves by +s along x relative to the other.
+ * Slip s > 0 here is right-lateral: the side y > 0 moves by +s along x relative to the other. The other two, in okadaCorner3 only: up-dip slip
+ * (thrust): the side y > 0, below the plane, moves down dip by s relative to the other; opening: it moves away from the other by s.
  *
  * The field of a rectangle is the sum of four corner terms (Chinnery's notation),
  *     f(xi1, eta1) - f(xi1, eta2) - f(xi2, eta1) + f(xi2, eta2),
@@ -117,6 +118,66 @@ inline void okadaRectangle(double alpha, double sd, double cd, double top, doubl
     const double s = (k == 0 || k == 3) ? 1 : -1;
     for (int i = 0; i < 12; i++) u[i] += s*c[i];
   }
+}
+
+// All three kinds at once: out[0] right-lateral slip, out[1] up-dip slip (thrust), out[2] opening; each as in okadaCorner.
+inline void okadaCorner3(double alpha, double sd, double cd, double top, double xi, double y, double z, double d, double out[3][12])
+{
+  okadaCorner(alpha, sd, cd, top, xi, y, z, d, out[0]);
+  const double alp1 = 0.5*(1 - alpha), alp2 = 0.5*alpha, alp3 = (1 - alpha)/alpha, alp4 = 1 - alpha, alp5 = alpha, sdcd = sd*cd, sdsd = sd*sd, cdcd = cd*cd;
+  for (int k = 1; k < 3; k++) for (int i = 0; i < 12; i++) out[k][i] = 0;
+  for (int image = 0; image < 2; image++) {
+    const double D = image ? top - z : top + z, p = y*cd + D*sd, q0 = y*sd - D*cd, et = p + d, q = std::fabs(q0) < 1e-9*(std::fabs(xi) + std::fabs(et)) ? 0. : q0;
+    const double xi2 = xi*xi, et2 = et*et, q2 = q*q, R2 = xi2 + et2 + q2, R = std::sqrt(R2), R3 = R*R2, R5 = R3*R2, yt = et*cd + q*sd, dt = et*sd - q*cd, tt = q == 0 ? 0 : std::atan(xi*et/(q*R));
+    double X11 = 0, X32 = 0, X53 = 0, Y11 = 0, Y32 = 0, Y53 = 0, alx, ale; const double rxi = xi < 0 ? (et2 + q2)/(R - xi) : R + xi, ret = et < 0 ? (xi2 + q2)/(R - et) : R + et;
+    if (rxi > 1e-14*R) { alx = std::log(rxi); X11 = 1/(R*rxi); X32 = (R + rxi)*X11*X11/R; X53 = (8*R2 + 9*R*xi + 3*xi2)*X11*X11*X11/R2; } else alx = -std::log(R - xi);
+    if (ret > 1e-14*R) { ale = std::log(ret); Y11 = 1/(R*ret); Y32 = (R + ret)*Y11*Y11/R; Y53 = (8*R2 + 9*R*et + 3*et2)*Y11*Y11*Y11/R2; } else ale = -std::log(R - et);
+    const double ey = sd/R - yt*q/R3, ez = cd/R + dt*q/R3, fy = dt/R3 + xi2*Y32*sd, fz = yt/R3 + xi2*Y32*cd, gy = 2*X11*sd - yt*q*X32, gz = 2*X11*cd + dt*q*X32, hy = dt*q*X32 + xi*q*Y32*sd, hz = yt*q*X32 + xi*q*Y32*cd;
+    const double xy = xi*Y11, qx = q*X11, qy = q*Y11;
+    const double a[2][12] = {
+      {alp2*q/R, 0.5*tt + alp2*et*qx, alp1*alx - alp2*q*qx, -alp2*xi*q/R3, -0.5*qy - alp2*et*q/R3, alp1/R + alp2*q2/R3,
+       alp2*ey, alp1*dt*X11 + 0.5*xy*sd + alp2*et*gy, alp1*yt*X11 - alp2*q*gy, alp2*ez, alp1*yt*X11 + 0.5*xy*cd + alp2*et*gz, -alp1*dt*X11 - alp2*q*gz},
+      {-alp1*ale - alp2*q*qy, -alp1*alx - alp2*q*qx, 0.5*tt - alp2*(et*qx + xi*qy), -alp1*xy + alp2*xi*q2*Y32, -alp1/R + alp2*q2/R3, -alp1*qy - alp2*q*q2*Y32,
+       -alp1*(cd/R + qy*sd) - alp2*q*fy, -alp1*yt*X11 - alp2*q*gy, alp1*(dt*X11 + xy*sd) + alp2*q*hy, alp1*(sd/R - qy*cd) - alp2*q*fz, alp1*dt*X11 - alp2*q*gz, alp1*(yt*X11 + xy*cd) + alp2*q*hz}};
+    double b[2][12] = {}, c[2][12] = {};
+    if (image) {
+      const double Rd = R + dt, D11 = 1/(R*Rd), aj2 = xi*yt/Rd*D11, aj5 = -(dt + yt*yt/Rd)*D11; double ai3, ai4, ak1, ak3, aj3, aj6;
+      if (cd != 0) { const double X = std::sqrt(xi2 + q2); ai4 = xi == 0 ? 0 : (xi/Rd*sdcd + 2*std::atan((et*(X + q*cd) + X*(R + X)*sd)/(xi*(R + X)*cd)))/cdcd; ai3 = (yt*cd/Rd - ale + sd*std::log(Rd))/cdcd;
+        ak1 = xi*(D11 - Y11*sd)/cd; ak3 = (qy - yt*D11)/cd; aj3 = (ak1 - aj2*sd)/cd; aj6 = (ak3 - aj5*sd)/cd; }
+      else { const double Rd2 = Rd*Rd; ai3 = 0.5*(et/Rd + yt*q/Rd2 - ale); ai4 = 0.5*xi*yt/Rd2; ak1 = xi*q/Rd*D11; ak3 = sd/Rd*(xi2*D11 - 1); aj3 = -xi/Rd2*(q2*D11 - 0.5); aj6 = -yt/Rd2*(xi2*D11 - 0.5); }
+      const double ak4 = xy*cd - ak1*sd, aj1 = aj5*cd - aj6*sd, aj4 = -xy - aj2*cd + aj3*sd;
+      const double B[2][12] = {
+        {-q/R + alp3*ai3*sdcd, -et*qx - tt - alp3*xi/Rd*sdcd, q*qx + alp3*ai4*sdcd, xi*q/R3 + alp3*aj4*sdcd, et*q/R3 + qy + alp3*aj5*sdcd, -q2/R3 + alp3*aj6*sdcd,
+         -ey + alp3*aj1*sdcd, -et*gy - xy*sd + alp3*aj2*sdcd, q*gy + alp3*aj3*sdcd, -ez - alp3*ak3*sdcd, -et*gz - xy*cd - alp3*xi*D11*sdcd, q*gz - alp3*ak4*sdcd},
+        {q*qy - alp3*ai3*sdsd, q*qx + alp3*xi/Rd*sdsd, et*qx + xi*qy - tt - alp3*ai4*sdsd, -xi*q2*Y32 - alp3*aj4*sdsd, -q2/R3 - alp3*aj5*sdsd, q*q2*Y32 - alp3*aj6*sdsd,
+         q*fy - alp3*aj1*sdsd, q*gy - alp3*aj2*sdsd, -q*hy - alp3*aj3*sdsd, q*fz + alp3*ak3*sdsd, q*gz + alp3*xi*D11*sdsd, -q*hz + alp3*ak4*sdsd}};
+      const double C = dt + z, h = q*cd - z, Z32 = sd/R3 - h*Y32, Z53 = 3*sd/R5 - h*Y53, Y0 = Y11 - xi2*Y32, Z0 = Z32 - xi2*Z53, ppy = cd/R3 + q*Y32*sd, ppz = sd/R3 - q*Y32*cd, qq = z*Y32 + Z32 + Z0;
+      const double qqy = 3*C*dt/R5 - qq*sd, qqz = 3*C*yt/R5 - qq*cd + q*Y32, qr = 3*q/R5, cdr = (C + dt)/R3, yy0 = yt/R3 - Y0*cd;
+      const double E[2][12] = {
+        {alp4*cd/R - qy*sd - alp5*C*q/R3, alp4*yt*X11 - alp5*C*et*q*X32, -dt*X11 - xy*sd - alp5*C*(X11 - q2*X32), -alp4*xi/R3*cd + alp5*C*xi*qr + xi*q*Y32*sd, -alp4*yt/R3 + alp5*C*et*qr, dt/R3 - Y0*sd + alp5*C/R3*(1 - 3*q2/R2),
+         -alp4*et/R3 + Y0*sdsd - alp5*(cdr*sd - C*yt*qr), alp4*(X11 - yt*yt*X32) - alp5*C*((dt + 2*q*cd)*X32 - yt*et*q*X53), xi*ppy*sd + yt*dt*X32 + alp5*C*((yt + 2*q*sd)*X32 - yt*q2*X53),
+         -q/R3 + Y0*sdcd - alp5*(cdr*cd + C*dt*qr), alp4*yt*dt*X32 - alp5*C*((yt - 2*q*sd)*X32 + dt*et*q*X53), -xi*ppz*sd + X11 - dt*dt*X32 - alp5*C*((dt - 2*q*cd)*X32 - dt*q2*X53)},
+        {-alp4*(sd/R + qy*cd) - alp5*(z*Y11 - q2*Z32), alp4*2*xy*sd + dt*X11 - alp5*C*(X11 - q2*X32), alp4*(yt*X11 + xy*cd) + alp5*q*(C*et*X32 + xi*Z32), alp4*xi/R3*sd + xi*q*Y32*cd + alp5*xi*(3*C*et/R5 - 2*Z32 - Z0),
+         alp4*2*Y0*sd - dt/R3 + alp5*C/R3*(1 - 3*q2/R2), -alp4*yy0 - alp5*(C*et*qr - q*Z0), alp4*(q/R3 + Y0*sdcd) + alp5*(z/R3*cd + C*dt*qr - q*Z0*sd), -alp4*2*xi*ppy*sd - yt*dt*X32 + alp5*C*((yt + 2*q*sd)*X32 - yt*q2*X53),
+         -alp4*(xi*ppy*cd - X11 + yt*yt*X32) + alp5*(C*((dt + 2*q*cd)*X32 - yt*et*q*X53) + xi*qqy), -et/R3 + Y0*cdcd - alp5*(z/R3*sd - C*yt*qr - Y0*sdsd + q*Z0*cd),
+         alp4*2*xi*ppz*sd - X11 + dt*dt*X32 - alp5*C*((dt - 2*q*cd)*X32 - dt*q2*X53), alp4*(xi*ppz*cd + yt*dt*X32) + alp5*(C*((yt - 2*q*sd)*X32 + dt*et*q*X53) + xi*qqz)}};
+      for (int k = 0; k < 2; k++) for (int i = 0; i < 12; i++) { b[k][i] = B[k][i]; c[k][i] = E[k][i]; }
+    }
+    for (int k = 0; k < 2; k++) { double du[12]; const double *A = a[k], *B = b[k], *C = c[k];
+      for (int i = 0; i < 12; i += 3) {
+        if (!image) { const double s = i == 9 ? -1 : 1; du[i] = -s*A[i]; du[i+1] = s*(-A[i+1]*cd + A[i+2]*sd); du[i+2] = s*(-A[i+1]*sd - A[i+2]*cd); }
+        else { du[i] = A[i] + B[i] + z*C[i]; du[i+1] = (A[i+1] + B[i+1] + z*C[i+1])*cd - (A[i+2] + B[i+2] + z*C[i+2])*sd; du[i+2] = (A[i+1] + B[i+1] - z*C[i+1])*sd + (A[i+2] + B[i+2] - z*C[i+2])*cd; } }
+      if (image) { du[9] += C[0]; du[10] += C[1]*cd - C[2]*sd; du[11] -= C[1]*sd + C[2]*cd; }
+      for (int i = 0; i < 12; i++) out[k + 1][i] += du[i]/(2*M_PI); }
+  }
+}
+
+// okadaRectangle for all three kinds
+inline void okadaRectangle3(double alpha, double sd, double cd, double top, double x1, double x2, double d1, double d2, double x, double y, double z, double u[3][12])
+{
+  double c[3][12];
+  for (int k = 0; k < 3; k++) for (int i = 0; i < 12; i++) u[k][i] = 0;
+  for (int m = 0; m < 4; m++) { okadaCorner3(alpha, sd, cd, top, m < 2 ? x - x1 : x - x2, y, z, m % 2 ? d1 : d2, c); const double s = (m == 0 || m == 3) ? 1 : -1; for (int k = 0; k < 3; k++) for (int i = 0; i < 12; i++) u[k][i] += s*c[k][i]; }
 }
 
 // stress tensor (xx, yy, zz, xy, xz, yz) of the gradients out[3..11]

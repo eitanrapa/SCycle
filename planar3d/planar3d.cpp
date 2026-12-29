@@ -28,7 +28,7 @@
 #include <memory>
 #include <sstream>
 #include <sys/stat.h>
-#include "elastic.hpp"
+#include "rock.hpp"
 static const double YEAR = 3.15576e7;
 static volatile sig_atomic_t stopSignal = 0;
 static void onSignal(int s) { stopSignal = s; }
@@ -48,6 +48,7 @@ public:
   void unread() const { for (auto &p : _k) if (!_read.count(p.first)) die("unknown key: " + p.first); }
 };
 
+static vec readTable(const std::string &p) { FILE *f = fopen(p.c_str(), "rb"); if (!f) die("cannot read " + p); vec v; double x; while (fread(&x, 8, 1, f) == 1) v.push_back(x); fclose(f); return v; }
 static vec readField(const std::string &path, size_t n, bool optional = false)
 {
   FILE *f = fopen(path.c_str(), "rb"); if (!f) { if (optional) return vec(); die("cannot open " + path); }
@@ -78,14 +79,20 @@ struct Model
   vec Gb, avg; int avgHalf = 0;                            // creep coefficient of each point across the root times its width; weights of the strain-rate average
   double dy = 0; long evaluations = 0; mutable std::vector<double> V, Vc, U, T, S;
   // offsets in the state vector: psi, tau, sig, slip, then the exterior slip in the order of ve, P, C, Phi
-  int oPsi, oTau, oSig, oSlip, oExt, oP, oC, oPhi, size;
+  int oPsi, oTau, oSig, oSlip, oExt, oP, oC, oPhi, oRock, size;
+  // rock that flows (rock.hpp): stress of the blocks in the state; each fault's own steady flow goes on wherever its plane does in elastic rock, so the blocks have only what departs from it
+  BlockGrid grid; std::unique_ptr<BlockOperator> blocks; std::vector<std::unique_ptr<RockLink>> link; vec rockA, flow; double rockN = 3; int nRock = 0;
 
   // Rows much taller than the cells are long: groups of cells along strike, about as long as the row is tall, move as one. Narrow cells in the weak rock
   // at depth would otherwise dictate the time step.
   struct Group { int first, n; }; std::vector<Group> groups;
   void average(double *q) const { for (const Group &g : groups) { double s = 0; for (int i = 0; i < g.n; i++) s += q[g.first + i]; s /= g.n; for (int i = 0; i < g.n; i++) q[g.first + i] = s; } }
 
-  void layout() { oPsi = 0; oTau = N; oSig = 2*N; oSlip = 3*N; oExt = 4*N; oP = oExt + 2*nRows + f.size(); oC = oP + 1; oPhi = oC + (cohesive ? N : 0); size = oPhi + (fabric ? nRoot*nBand : 0); V.resize(N); Vc.assign(N, 0.); U.resize(N); T.resize(N); S.resize(N); }
+  void layout() { oPsi = 0; oTau = N; oSig = 2*N; oSlip = 3*N; oExt = 4*N; oP = oExt + 2*nRows + f.size(); oC = oP + 1; oPhi = oC + (cohesive ? N : 0); oRock = oPhi + (fabric ? nRoot*nBand : 0); size = oRock + 6*nRock; flow.assign(6*nRock, 0.); V.resize(N); Vc.assign(N, 0.); U.resize(N); T.resize(N); S.resize(N); }
+
+  // power-law flow of the blocks under their stress; engineering shear strains
+  void flowRates(const double *s) { const int m = nRock, row = m/grid.nz; for (int i = 0; i < m; i++) { const double p = (s[i] + s[m+i] + s[2*m+i])/3, a = s[i] - p, b = s[m+i] - p, c = s[2*m+i] - p, u = s[3*m+i], v = s[4*m+i], w = s[5*m+i], t2 = .5*(a*a + b*b + c*c) + u*u + v*v + w*w, g = rockA[i/row]*(rockN == 3 ? t2 : pow(t2, .5*(rockN - 1)));
+      flow[i] = .5*g*a; flow[m+i] = .5*g*b; flow[2*m+i] = .5*g*c; flow[3*m+i] = g*u; flow[4*m+i] = g*v; flow[5*m+i] = g*w; } }
 
   void rates(const vec &y, vec &d)
   {
@@ -120,6 +127,8 @@ struct Model
         ve[b] = rate(all/total[k], b); if (!byDepth) for (int r = 0; r < nz; r++) ve[firstRow[k] + r] = ve[nRows + firstRow[k] + r] = ve[b];
         along += ve[b]*f[k].t[0]; across += ve[b]*f[k].t[1]; }
       std::copy(ve.begin(), ve.end(), &d[oExt]);
+      if (nRock) { flowRates(&y[oRock]); const int row = nRock/grid.nz; const double all = row*grid.dx*grid.dy*grid.ze[grid.nz], Ly = grid.ny*grid.dy*1e3; for (int k = 0; k < nf; k++) { const double *q = link[k]->pattern.data(), v = ve[below + k]; for (int i = 0; i < 6*nRock; i++) flow[i] -= v*q[i]; }
+        for (int i = 0; i < nRock; i++) { const double w = grid.volume(i/row)/all*Ly; along += w*flow[3*nRock + i]; across += w*flow[nRock + i]; } }   // what the rock takes up besides, a mean from the surface to the bottom of the blocks
       Sxy = el.mu*(plate - along)/width; Syy = -2*el.mu/(1 - el.nu)*across/width; Pyy = relax > 0 ? Syy - y[oP]/relax : Syy; }                   // GPa m/km = MPa; no strain along the plates, free top and base
     else std::copy(ve.begin(), ve.end(), &d[oExt]);
 
@@ -129,6 +138,8 @@ struct Model
     const bool rows = plates && byDepth; std::vector<vec> R(nf); if (rows) for (int k = 0; k < nf; k++) for (int side = 0; side < 2; side++) for (int r = 0; r < f[k].nz; r++) R[k].push_back(ve[side*nRows + firstRow[k] + r] - ve[below + k]);
     for (int k = 0; k < nf; k++) { double *t = &T[f[k].first], *s = &S[f[k].first]; self[k]->apply(&U[f[k].first], t, s); if (rows) ends[k]->apply(R[k].data(), t, s); }
     for (size_t c = 0; c < cross.size(); c++) cross[c]->apply(&U[f[pairF[c]].first], &T[f[pairR[c]].first], &S[f[pairR[c]].first], rows ? R[pairF[c]].data() : NULL);
+    if (nRock) { double *b = &d[oRock]; std::fill(b, b + 6*nRock, 0.); for (int i = 0; i < nRock; i++) { b[i] = el.nu*Pyy; b[nRock + i] = Pyy; b[3*nRock + i] = Sxy; } blocks->apply(flow.data(), b);
+      for (int k = 0; k < nf; k++) { link[k]->toRock(&U[f[k].first], NULL, rows ? R[k].data() : NULL, b); link[k]->toFault(flow.data(), &T[f[k].first], NULL, &S[f[k].first]); } }
     average(T.data()); average(S.data());
 
     parfor(N, [&](int p, int q) { double e[256];
@@ -191,7 +202,12 @@ int main(int argc, char **argv)
   m.dy = (0.5*bandWidth + bandTaper)/m.nBand; auto ramp = [](double x) { x = std::min(1., std::max(0., x)); return .5*(1 - cos(M_PI*x)); };
   for (int i = 0; i < N; i++) { if (m.G[i] > 0 || band[i] > 0) m.creeps = true; if (band[i] > 0) { m.root[i] = m.nRoot++; m.rootOf.push_back(i); for (int j = 0; j < m.nBand; j++) m.Gb.push_back(2*m.dy*1e3*Ared[i]*pow(bandFactor, band[i]*ramp((0.5*bandWidth + bandTaper - (j + .5)*m.dy)/bandTaper))); } }   // both sides of the root
   if (m.fabric && avgWidth > 0) { m.avgHalf = (int)std::ceil(4*avgWidth/m.dy); double s = 0; for (int k = -m.avgHalf; k <= m.avgHalf; k++) { m.avg.push_back(exp(-.5*pow(k*m.dy/avgWidth, 2))); s += m.avg.back(); } for (double &w : m.avg) w /= s; } else m.avg.assign(1, 1.);
-  const double spacing = in.num("nodeSpacing", 0), blockTol = in.num("blockTolerance", 1e-3); in.unread(); m.layout();
+  const double spacing = in.num("nodeSpacing", 0), blockTol = in.num("blockTolerance", 1e-3); vec rockTau, rz, rA, rT; double patch = 0;
+  if ((m.grid.nx = (int)in.num("rock_nx", 0)) > 0) { BlockGrid &g = m.grid; g.ny = (int)in.num("rock_ny", 0); g.dx = in.num("rock_dx", 0); g.dy = in.num("rock_dy", 0); g.x0 = in.num("rock_x0", 0); g.y0 = in.num("rock_y0", 0); m.rockN = in.num("rock_n", 3); patch = in.num("rock_patch", 1.5); in.num("rock_tolerance", .1); if (!m.plates) die("rock that flows needs loading = plates");
+    g.ze = readTable(dir + "/rock_ze.f64"); rz = readTable(dir + "/rock_z.f64"); rA = readTable(dir + "/rock_A.f64"); rT = readTable(dir + "/rock_tau.f64"); g.nz = (int)g.ze.size() - 1; if (g.ny < 1 || g.nz < 1 || g.dx <= 0 || g.dy <= 0 || rA.size() != rz.size() || rT.size() != rz.size() || rz.size() < 2) die("rock_nx: give rock_ny, rock_dx, rock_dy and the fields rock_ze, rock_z, rock_A, rock_tau");
+    m.nRock = g.n(); auto at = [&](const vec &v, double z) { size_t k = std::upper_bound(rz.begin(), rz.end(), z) - rz.begin(); k = std::min(rz.size() - 1, std::max((size_t)1, k)); return v[k-1] + (v[k] - v[k-1])*std::min(1., std::max(0., (z - rz[k-1])/(rz[k] - rz[k-1]))); };
+    for (int r = 0; r < g.nz; r++) { double a = 0, t = 0; for (int k = 0; k < 40; k++) { const double z = g.ze[r] + (k + .5)/40*g.h(r); a += at(rA, z)/40; t += at(rT, z)/40; } m.rockA.push_back(a); rockTau.push_back(t); } }
+  in.unread(); m.layout();
 
   for (int k = 0; k < nf; k++) { std::shared_ptr<SelfOperator> s; for (auto &q : m.self) if (q->same(m.f[k])) s = q; if (!s) s.reset(new SelfOperator(m.el, m.f[k])); m.self.push_back(s); }
   if (m.plates && m.byDepth && !wantTransfer) for (int k = 0; k < nf; k++) { std::shared_ptr<EndsOperator> s; for (int j = 0; j < k; j++) if (m.self[j] == m.self[k]) s = m.ends[j]; if (!s) s.reset(new EndsOperator(m.el, m.f[k])); m.ends.push_back(s); }
@@ -200,8 +216,12 @@ int main(int argc, char **argv)
   printf("%d cells on %d faults, %d root cells%s%s; stress operators %.0f MB", N, nf, m.nRoot, m.fabric ? ", fabric" : "", m.cohesive ? ", cohesion" : "", mb); if (nf > 1) printf(", faults %.1f km apart at the closest, rank up to %d", m.cross[0]->distance, m.cross[0]->rank()); printf("\n");
 
   if (wantTransfer) return transfer(m, out, argc == 4 ? atof(argv[3]) : m.f0);
+  if (m.nRock) { m.blocks.reset(new BlockOperator(m.el, m.grid)); mb = m.blocks->megabytes(); double bottom = -1; SteadyFlow s;
+    for (const Fault &g : m.f) { const double b = g.top + g.ze[g.nz]*g.sd; if (b != bottom) { s.solve(b, m.grid.ze[m.grid.nz], m.rockN, [&](double z) { size_t k = std::upper_bound(rz.begin(), rz.end(), z) - rz.begin(); k = std::min(rz.size() - 1, std::max((size_t)1, k)); const double w = std::min(1., std::max(0., (z - rz[k-1])/(rz[k] - rz[k-1]))); return exp(log(rA[k-1]) + w*log(rA[k]/rA[k-1])); }); bottom = b; }
+      m.link.emplace_back(new RockLink(m.el, g, m.grid, patch, in.num("rock_tolerance", .1), m.byDepth && g.nx*g.dx < 1e4)); m.link.back()->setPattern(s); mb += m.link.back()->megabytes(); if (FILE *o = fopen((out + "/pattern_" + g.name + ".f64").c_str(), "wb")) { const vec &v = m.link.back()->pattern; fwrite(v.data(), 8, v.size(), o); fclose(o); } }
+    printf("%d x %d x %d blocks of flowing rock from %g to %g km, %.0f MB\n", m.grid.nx, m.grid.ny, m.grid.nz, m.grid.ze[0], m.grid.ze[m.grid.nz], mb); }
 
-  vec y(m.size, 0.), y1, k1(m.size, 0.), k2(m.size, 0.), k3(m.size, 0.), k4(m.size, 0.); std::copy(psi0.begin(), psi0.end(), y.begin() + m.oPsi); std::copy(tau0.begin(), tau0.end(), y.begin() + m.oTau); std::copy(m.sig0.begin(), m.sig0.end(), y.begin() + m.oSig); if (m.cohesive) std::copy(sin0.begin(), sin0.end(), y.begin() + m.oC);
+  vec y(m.size, 0.), y1, k1(m.size, 0.), k2(m.size, 0.), k3(m.size, 0.), k4(m.size, 0.); std::copy(psi0.begin(), psi0.end(), y.begin() + m.oPsi); std::copy(tau0.begin(), tau0.end(), y.begin() + m.oTau); std::copy(m.sig0.begin(), m.sig0.end(), y.begin() + m.oSig); for (int i = 0; i < m.nRock; i++) y[m.oRock + 3*m.nRock + i] = rockTau[i/(m.nRock/m.grid.nz)]; if (m.cohesive) std::copy(sin0.begin(), sin0.end(), y.begin() + m.oC);
   double t = 0, h = 1e-2, eold = 1, tSeries = -1e30; long step = 0, rejected = 0, events = 0; std::vector<Event> ev(nf);
   const std::string cp = out + "/checkpoint.bin"; const double head[4] = {20261228, (double)m.size, (double)N, (double)nf}; bool resumed = false;
   if (FILE *c = fopen(cp.c_str(), "rb")) { double g[4], q[8]; if (fread(g, 8, 4, c) != 4 || memcmp(g, head, sizeof g)) die("the checkpoint in " + out + " is from another problem"); if (fread(q, 8, 8, c) != 8 || fread(y.data(), 8, m.size, c) != (size_t)m.size) die("bad checkpoint");
@@ -222,9 +242,9 @@ int main(int argc, char **argv)
     parfor(m.size, [=](int p, int q) { for (int i = p; i < q; i++) py1[i] = py[i] + .5*h*p1[i]; }); m.rates(y1, k2);
     parfor(m.size, [=](int p, int q) { for (int i = p; i < q; i++) py1[i] = py[i] + .75*h*p2[i]; }); m.rates(y1, k3);
     parfor(m.size, [=](int p, int q) { for (int i = p; i < q; i++) py1[i] = py[i] + h*(2*p1[i] + 3*p2[i] + 4*p3[i])/9; }); m.rates(y1, k4);
-    std::vector<double> part(64, 0.); double *pp = part.data(); const double *p4 = k4.data(); // largest error: psi, tau and sig as friction, Phi
-    { const int nt = std::max(1, std::min(nThreads(), 64)); parfor(nt, [&, pp, p4](int a, int b) { for (int w = a; w < b; w++) { double e = 0; for (int o = 0; o < 4; o++) { const int off = o == 0 ? m.oPsi : o == 1 ? m.oTau : o == 2 ? m.oSig : m.oPhi, n = o < 3 ? N : m.size - m.oPhi;
-          for (int i = (int)((long)n*w/nt); i < (int)((long)n*(w + 1)/nt); i++) { const int j = off + i; const double q = fabs(h*(-5*p1[j]/72 + p2[j]/12 + p3[j]/9 - p4[j]/8))/(o == 0 ? es : o == 3 ? 10. : m.sig0[i]); if (!(q <= e)) e = q; } } pp[w] = e; } }); }
+    std::vector<double> part(64, 0.); double *pp = part.data(); const double *p4 = k4.data(); // largest error: psi, tau and sig as friction, Phi, the blocks' stress
+    { const int nt = std::max(1, std::min(nThreads(), 64)); parfor(nt, [&, pp, p4](int a, int b) { for (int w = a; w < b; w++) { double e = 0; for (int o = 0; o < 5; o++) { const int off = o == 0 ? m.oPsi : o == 1 ? m.oTau : o == 2 ? m.oSig : o == 3 ? m.oPhi : m.oRock, n = o < 3 ? N : o == 3 ? m.oRock - m.oPhi : m.size - m.oRock;
+          for (int i = (int)((long)n*w/nt); i < (int)((long)n*(w + 1)/nt); i++) { const int j = off + i; const double q = fabs(h*(-5*p1[j]/72 + p2[j]/12 + p3[j]/9 - p4[j]/8))/(o == 0 ? es : o >= 3 ? 10. : m.sig0[i]); if (!(q <= e)) e = q; } } pp[w] = e; } }); }
     double er = 0; for (double q : part) if (!(q <= er)) er = q;
     er /= tol; if (!(er == er) || std::isinf(er)) er = 1e6;
     if (er > 1) { rejected++; h *= std::max(.2, .9*pow(er, -1/3.)); if (h < 1e-9) die("time step too small"); continue; }

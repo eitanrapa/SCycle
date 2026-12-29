@@ -2,7 +2,8 @@
 
 Earthquake cycles on two or more flat faults of any strike and dip, in 3D. SCycle solves the antiplane problem, in which nothing
 varies along strike and all faults share one strike; this program is for faults at an angle. It takes over SCycle's friction, the
-creep law of its weak roots and its fabric and cohesion laws, and gives up the rock around the faults: the medium is elastic.
+creep law of its weak roots and its fabric and cohesion laws. The rock around the faults is elastic, or, in coarse blocks, flows by SCycle's creep law
+as well (`--flow`).
 
 Each fault is a rectangle that reaches down through the ductile crust. Its cells slide by rate-and-state friction and creep by a power
 law at the same shear stress, so the lower part of the rectangle is the fault's root. Slip on one fault changes the shear and the normal
@@ -16,7 +17,7 @@ planar3d/run_tests.sh       # about a minute; needs Python with numpy (PYTHON=..
 ```
 
 The tests cover the half-space dislocation solution, the fast stress operators against direct sums, the 2D limit against an
-independent program (`test_2d.cpp`) for three sets of laws and for four faults, the SCEC benchmark BP5-QD against its published results, restarts, and the
+independent program (`test_2d.cpp`) for three sets of laws, for four faults and with flowing rock, the SCEC benchmark BP5-QD against its published results, restarts, and the
 stress that an earthquake puts on the other fault.
 
 ## Run
@@ -75,6 +76,25 @@ published: the first unclamped the part of the Çardak fault where the second be
 Fields: `ze` (edges of the rows, km down dip, nz + 1 values), `a`, `b`, `Dc`, `sN`, `tau`, `psi`; optional `creepA` (prefactor of the creep law at
 the cell's temperature), `band` (0 to 1: how much of the weakening applies), `creep` (coefficient of further creep, m/s/MPa^n), `Cmax`, `cohesion`.
 
+## Rock that flows
+
+```bash
+python3 planar3d/make_input.py two --law fab10 --exterior 1 --flow --years 4000 --out data/planar3d/flow
+```
+
+With `rock_nx` > 0 the rock beside and below the roots creeps by the power law, under all six stresses, in blocks of some 12 x 6 km from 21 to 100 km depth (`rock.hpp`); the faults end with their roots.
+Uniform strains in blocks cannot follow a flow that changes within a block, and after some thousand years their misfit would hold it in one column. So each fault has a steady flow of its own, computed at the start: that of the
+rock below a fault that slips at a steady rate. It causes no stress, wherever it is in the grid or beyond it, and the blocks have only what departs from it. In 2D this gives what SCycle gives, with null's laws (the other fault breaks after 334 and 343 yr), and with fab10's, which elastic rock keeps on one fault: 30 earthquakes on A, 19 on B, 5 on A (SCycle 18, 25, 9).
+A run with flowing rock takes about twice as long per step.
+
+| key | meaning (default) |
+|---|---|
+| `rock_nx`, `rock_ny`, `rock_dx`, `rock_dy`, `rock_x0`, `rock_y0` | blocks along and across the plate motion, their size and the middle of the grid (km; 0: elastic rock) |
+| `rock_n`, `rock_patch`, `rock_tolerance` | exponent of the creep law (3); size of the patches of a fault that act on the blocks (1.5 km); error allowed in that (0.1 of the typical value) |
+
+Fields: `rock_ze` (depths between the rows), and at the depths `rock_z`: `rock_A` (strain rate = A stress^n, engineering shear strain, MPa) and `rock_tau` (shear stress at the start). `pattern_<fault>.f64` in the run's
+directory has the steady flow of each fault, per m of slip: components xx, yy, zz, xy, xz, yz (z up; shear doubled) of all blocks.
+
 ## The loading of several faults
 
 Nothing should fix how the faults share the plate motion, since that is the question. Beyond its ends and below, each fault goes on sliding
@@ -88,7 +108,7 @@ normal stress, holds the fault back and drives one turned the other way. It woul
 
 ## Limits
 
-- Elastic rock: no flow around the roots and no mantle. In SCycle's runs the motion that spreads out in a weak mantle loads the quiet fault;
-  here it cannot, which favours one fault keeping all the slip.
+- Without `--flow` the rock is elastic: no flow around the roots and no mantle. In SCycle's runs the motion that spreads out in a weak mantle loads the quiet fault;
+  here it cannot, which favours one fault keeping all the slip. With `--flow` no fabric or heat in the blocks, and the crust above 21 km is elastic.
 - Flat faults that do not touch; slip along strike only; quasi-dynamic; no heat, no pore pressure.
 - The cells must resolve the rupture front: compare a run with one of half the cell size before trusting it.

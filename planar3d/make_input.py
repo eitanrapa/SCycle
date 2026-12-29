@@ -9,6 +9,8 @@
         --two-d: parallel faults of one cell 100,000 km long along strike, the 2D problem that test_2d solves independently.
   several   any number of such faults, named A, B, C, ...: --offsets across the plate motion (km), and in the same order --strikes, --lengths and --along (or one value for all).
 
+  --flow: the rock beside and below the roots flows by the same creep law, in blocks from 21 to 100 km; the faults then end with their weak roots (--weak-bottom), and what goes on below is each fault's own steady flow.
+
 The last --end-taper km at both ends of each fault strengthen with slip rate and creep, so that ruptures stop inside; --barrier puts such a stretch in the middle as well. The depth grid is uniform (--dz) down to
 --zfine km and grows by --growth per row below.
 
@@ -41,6 +43,9 @@ p.add_argument('--Dc', type=float, default=0.04, help='state evolution distance 
 p.add_argument('--law', choices=['null', 'fab10', 'k2', 'k5'], default='null')
 p.add_argument('--weak-bottom', type=float, default=30.0, help='bottom of the weak roots (km)')
 p.add_argument('--mantle-visc', type=float, default=1.0, help='rock below 38 km this many times more viscous at the same strain rate')
+p.add_argument('--flow', action='store_true', help='rock that flows, instead of elastic rock with 20 km of creeping rock per fault in its own plane')
+p.add_argument('--flow-rows', type=float, nargs='+', default=[21, 25, 0, 36, 42, 50, 60, 75, 100], metavar='KM', help='depths between the rows of blocks; 0 stands for the bottom of the faults')
+p.add_argument('--flow-grid', type=float, nargs=4, default=None, metavar=('NX', 'NY', 'DX', 'DY'), help='blocks along and across the plate motion and their size (km; default 16 x 32 over 200 km across and 40 km more than the faults at each end)')
 p.add_argument('--relax', type=float, default=1000.0, help='relaxation time of the normal stress (yr; 0: never)')
 p.add_argument('--exterior', type=float, default=100.0, help='time constant with which each fault, beyond its ends and below, follows its own slip (yr)')
 p.add_argument('--trigger', default='A', help='name of the fault that breaks first, or none')
@@ -57,6 +62,7 @@ if q.case == 'several':
 else: faults = [('A', 0., 0., 0., q.length)] if q.single else [('A', 0., -.5*q.distance, -.5*q.angle, q.length), ('B', 0., .5*q.distance, .5*q.angle, q.length)]
 if q.trigger not in [f[0] for f in faults] + ['none']: p.error('--trigger: %s, or none' % ', '.join(f[0] for f in faults))
 
+if q.flow: q.bottom = q.weak_bottom + .5
 fields = os.path.join(q.out, 'fields'); os.makedirs(fields, exist_ok=True); lines = []
 def put(fault, name, v, shape): np.broadcast_to(np.asarray(v, dtype='<f8'), shape).astype('<f8').tofile(os.path.join(fields, '%s_%s.f64' % (fault, name)))
 f0, v0, Vp = 0.6, 1e-6, 1e-9
@@ -84,12 +90,17 @@ else:
         a, b = np.broadcast_to(a0 + end*np.maximum(b0 + .015 - a0, 0), s), np.broadcast_to(b0, s)
         psi = f0 - b*np.log(Vp/v0); tau = (friction(a, 50., Vp, psi)**-4. + (3e-17/(1585*np.exp(-41570/T)))**(-4/3.))**-.25   # what the weaker of friction and the unweakened rock carries
         w = np.exp(-((z - 8)/(1.5 if q.two_d else 2.))**2 - (0 if q.two_d else ((x + .25*L)/5)**2)) if q.trigger == name else 0*z
-        for n, v in (('a', a), ('b', b), ('Dc', q.Dc), ('sN', 50.), ('tau', tau), ('psi', psi - a*w*np.log(1e-6/Vp)), ('creepA', creepA), ('band', band), ('creep', 20e3*creepA)): put(name, n, v, s)   # creep: rock 20 km wide per fault
+        for n, v in (('a', a), ('b', b), ('Dc', q.Dc), ('sN', 50.), ('tau', tau), ('psi', psi - a*w*np.log(1e-6/Vp)), ('creepA', creepA), ('band', band), ('creep', 0*creepA if q.flow else 20e3*creepA)): put(name, n, v, s)   # creep: rock 20 km wide per fault
         if q.law == 'k5': put(name, 'Cmax', np.interp(z, [0, 11, 12, 500], [5, 5, 0, 0]), s)
         put(name, 'ze', ze, (nz + 1,)); lines += ['%s_y0 = %.12g' % (name, y0), '%s_strike = %.12g' % (name, st)] + (['%s_x0 = %.12g' % (name, x0)] if x0 else []) + (['%s_nx = %d' % (name, n1)] if n1 != nx else [])
     lines = (['# one fault; law %s' % q.law, 'faults = A'] if q.single else ['# %d faults; law %s' % (len(faults), q.law), 'faults = ' + ' '.join(f[0] for f in faults)] if q.case == 'several'
               else ['# two faults, strikes %g deg apart, %g km in the middle; law %s' % (q.angle, q.distance, q.law), 'faults = A B']) + lines + ['nx = %d' % nx, 'nz = %d' % nz, 'dx = %.12g' % dx, 'loading = plates', 'plateRate = %g' % Vp, 'plateWidth = 200',
               'exteriorTime = %g' % q.exterior, 'relaxNormal = %g' % q.relax, 'maxTime = %g' % (q.years or 3000), 'bandWidth = 2', 'bandTaper = 0.5', 'bandFactor = 1000']
+    if q.flow:
+        g = q.flow_grid or ([1, 40, 1e5, 5] if q.two_d else [16, 32, (max(2*abs(f[1]) + f[4] for f in faults) + 80)/16, 6.25]); zr = np.linspace(0, max(q.flow_rows), 2*int(max(q.flow_rows)) + 1); rows = np.array([v or q.bottom for v in q.flow_rows])
+        T = np.interp(zr, [0, 50, 500], [283.15, 1488.15, 1623.15]); A0 = 1585*np.exp(-41570/T); ar, br = np.interp(zr, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]), np.interp(zr, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])
+        for n, v in (('ze', rows), ('z', zr), ('A', A0*q.mantle_visc**(-3*ramp((zr - 33)/5))), ('tau', (friction(ar, 50., Vp, f0 - br*np.log(Vp/v0))**-4. + (3e-17/A0)**(-4/3.))**-.25)): put('rock', n, v, v.shape)
+        lines += ['rock_nx = %d' % g[0], 'rock_ny = %d' % g[1], 'rock_dx = %.12g' % g[2], 'rock_dy = %.12g' % g[3], 'rock_n = 3']
     if q.law != 'null': lines += ['fabric_beta = 10', 'fabric_gammaF = %s' % ('9.45e-4' if q.law == 'fab10' else '2.3625e-3'), 'fabric_tauC = %s' % ('9.45e8' if q.law == 'fab10' else '9.45e9'), 'fabric_averageWidth = 0.1']
     if q.law == 'k5': lines += ['cohesion_tauHeal = 3.15e10', 'cohesion_Dheal = 1']
 lines += ['fields = %s' % fields, 'outputDir = %s' % q.out, 'threads = %d' % q.threads]
