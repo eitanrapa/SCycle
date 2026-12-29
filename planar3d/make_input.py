@@ -59,6 +59,8 @@ p.add_argument('--oblique', nargs='+', default=[], metavar='NAME', help='several
 p.add_argument('--trace', action='append', nargs='+', default=[], metavar=('NAME', 'X'), help='several: a fault as a line through the points x y x y ... (km), from left to right; it still needs an entry in --offsets')
 p.add_argument('--through', action='append', nargs=2, default=[], metavar=('A', 'B'), help='several: B goes on from the right end of A, both given by --trace: the corner between them is rounded too')
 p.add_argument('--round', type=float, default=10.0, help='length (km) over which the corners of a --trace turn')
+p.add_argument('--goes-on', action='append', nargs=2, default=[], metavar=('A', 'B'), help='several: beyond the end where A is joined to B, the slip of A goes on along B (--through A B says so too)')
+p.add_argument('--relax-bends', type=float, default=100.0, help='bent or joined faults: relaxation time (yr) of the shear stress that even slip builds up around bends, because the crust deforms there; 0: never, and then such a fault cannot keep up with the plates')
 p.add_argument('--joined', action='append', default=[], metavar='NAME:END', help='several: the left, right or both ends of a fault are joined to another')
 p.add_argument('--trigger', default='A', help='name of the fault that breaks first, or none')
 p.add_argument('--two-d', action='store_true')
@@ -133,6 +135,7 @@ else:
               else ['# two faults, strikes %g deg apart, %g km in the middle; law %s' % (q.angle, q.distance, q.law), 'faults = A B']) + lines + ['nx = %d' % nx, 'nz = %d' % nz, 'dx = %.12g' % dx, 'loading = plates', 'plateRate = %g' % Vp, 'plateWidth = 200',
               'exteriorTime = %g' % q.exterior, 'relaxNormal = %g' % q.relax, 'maxTime = %g' % (q.years or 3000), 'bandWidth = 2', 'bandTaper = 0.5', 'bandFactor = 1000']
     if q.strength > 0: lines += ['crustStrength = %g' % q.strength]
+    if (traces or joined) and q.relax_bends > 0 and not q.oblique: lines += ['relaxBends = %g' % q.relax_bends] + ['%s_goesOn = %s' % (a, b) for a, b in dict(q.goes_on + q.through).items()]
     if q.flow:
         g = q.flow_grid or ([1, 40, 1e5, 5] if q.two_d else [16, 32, (max(2*np.abs(np.array(traces[f[0]], float)[::2]).max() if f[0] in traces else 2*abs(f[1]) + f[4] for f in faults) + 80)/16, 6.25]); zr = np.linspace(0, max(q.flow_rows), 2*int(max(q.flow_rows)) + 1); rows = np.array([v or q.bottom for v in q.flow_rows])
         T = np.interp(zr, [0, 50, 500], [283.15, 1488.15, 1623.15]); A0 = 1585*np.exp(-41570/T); ar, br = np.interp(zr, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]), np.interp(zr, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])

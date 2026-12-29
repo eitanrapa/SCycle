@@ -17,6 +17,10 @@
  * at an angle to the plates also move them together or apart. The stress P across the plates that this builds up squeezes or opens the faults and, on a fault at an angle, also
  * drives it or holds it back. The crust yields: P, and the normal stress on the faults, relax with the time constant relaxNormal (0: never).
  *
+ * A straight fault that has slipped everywhere alike strains nothing. A bent one does: even slip builds up shear stress that holds it back, a little more with every metre, and without end in elastic rock.
+ * Real crust deforms around a bend instead. So the shear stress from the even slip of each bent fault relaxes with the time constant relaxBends (0: never, and then a bent fault cannot keep up with the
+ * plates). Where a fault is joined to one that carries its slip on (<fault>_goesOn), the even slip is that of both; what the slip of the faults at a junction does not add up to is not relaxed.
+ *
  * Usage: planar3d run.in transfer [friction]     what every earthquake so far did to the stress on the other faults (see transfer())
  *        planar3d run.in          keys: README.md; per-cell fields are written by make_input.py. SIGTERM or Ctrl-C: finish the step, write a checkpoint, stop;
  * starting again goes on from it.
@@ -98,6 +102,12 @@ struct Model
   // offsets in the state vector: psi, tau, sig, slip, then the exterior slip in the order of ve, P, C, Phi
   int oPsi, oTau, oSig, oSlip, oExt, oP, oC, oPhi, oRock, size;
   // rock that flows (rock.hpp): stress of the blocks in the state; each fault's own steady flow goes on wherever its plane does in elastic rock, so the blocks have only what departs from it
+  // the shear stress at every cell from a metre of even slip on fault k and on what carries it on (see relaxBends above); the part of it that has not relaxed yet is in the state at oBend
+  struct Even { int k; std::vector<int> along; vec g; }; std::vector<Even> even; double relaxBends = 0; int oBend = 0;
+  void evenSlip(const std::vector<int> &goesOn) {
+    for (int k = 0; k < (int)f.size(); k++) { if (f[k].plane() || (f[k].joined[0] && f[k].joined[1]) || ((f[k].joined[0] || f[k].joined[1]) && goesOn[k] < 0)) continue; Even e; e.k = k; for (int j = k; j >= 0; j = goesOn[j]) { if (std::find(e.along.begin(), e.along.end(), j) != e.along.end()) die("goesOn: the faults go round in a circle"); e.along.push_back(j); }
+      vec t(N, 0.), s(N, 0.); for (int j : e.along) { const vec one(f[j].cells(), 1.), rows(2*(size_t)f[j].nz, 1.); if (bent[j]) bent[j]->apply(one.data(), 1, rows.data(), &t[f[j].first], &s[f[j].first]); for (size_t c = 0; c < cross.size(); c++) if (pairF[c] == j && bentPair[c]) bentPair[c]->apply(one.data(), 1, rows.data(), &t[f[pairR[c]].first], &s[f[pairR[c]].first]); }
+      average(t.data()); e.g = t; even.push_back(e); } }
   BlockGrid grid; std::unique_ptr<BlockOperator> blocks; std::vector<std::unique_ptr<RockLink>> link; vec rockA, flow; double rockN = 3; int nRock = 0;
 
   // Rows much taller than the cells are long: groups of cells along strike, about as long as the row is tall, move as one. Narrow cells in the weak rock
@@ -105,7 +115,7 @@ struct Model
   struct Group { int first, n; }; std::vector<Group> groups;
   void average(double *q) const { for (const Group &g : groups) { double s = 0; for (int i = 0; i < g.n; i++) s += q[g.first + i]; s /= g.n; for (int i = 0; i < g.n; i++) q[g.first + i] = s; } }
 
-  void layout() { oPsi = 0; oTau = N; oSig = 2*N; oSlip = 3*N; oExt = 4*N; oP = oExt + 2*nRows + f.size(); oC = oP + 1; oPhi = oC + (cohesive ? N : 0); oRock = oPhi + (fabric ? nRoot*nBand : 0); size = oRock + 6*nRock; if (anyOblique) { oTau2 = size; oSlip2 = oTau2 + N; oExt2 = oSlip2 + N; size = oExt2 + 2*nRows + f.size(); for (vec *q : {&size1, &dir1, &dir2, &W1, &W2, &U2, &T2}) q->assign(N, 0.); } flow.assign(6*nRock, 0.); V.resize(N); Vc.assign(N, 0.); U.resize(N); T.resize(N); S.resize(N); }
+  void layout() { oPsi = 0; oTau = N; oSig = 2*N; oSlip = 3*N; oExt = 4*N; oP = oExt + 2*nRows + f.size(); oC = oP + 1; oPhi = oC + (cohesive ? N : 0); oRock = oPhi + (fabric ? nRoot*nBand : 0); size = oRock + 6*nRock; if (anyOblique) { oTau2 = size; oSlip2 = oTau2 + N; oExt2 = oSlip2 + N; size = oExt2 + 2*nRows + f.size(); for (vec *q : {&size1, &dir1, &dir2, &W1, &W2, &U2, &T2}) q->assign(N, 0.); } if (relaxBends > 0) { oBend = size; size += N; } flow.assign(6*nRock, 0.); V.resize(N); Vc.assign(N, 0.); U.resize(N); T.resize(N); S.resize(N); }
 
   // power-law flow of the blocks under their stress; engineering shear strains
   void flowRates(const double *s) { const int m = nRock, row = m/grid.nz; for (int i = 0; i < m; i++) { const double p = (s[i] + s[m+i] + s[2*m+i])/3, a = s[i] - p, b = s[m+i] - p, c = s[2*m+i] - p, u = s[3*m+i], v = s[4*m+i], w = s[5*m+i], t2 = .5*(a*a + b*b + c*c) + u*u + v*v + w*w, g = rockA[i/row]*(rockN == 3 ? t2 : pow(t2, .5*(rockN - 1)));
@@ -175,6 +185,7 @@ struct Model
     if (nRock) { double *b = &d[oRock]; std::fill(b, b + 6*nRock, 0.); for (int i = 0; i < nRock; i++) { b[i] = el.nu*Pyy; b[nRock + i] = Pyy; b[3*nRock + i] = Sxy; } blocks->apply(flow.data(), b);
       for (int k = 0; k < nf; k++) { const bool o = anyOblique && oblique[k]; link[k]->toRock(&U[f[k].first], o ? &U2[f[k].first] : NULL, rows ? R[k].data() : NULL, b); link[k]->toFault(flow.data(), &T[f[k].first], o ? &T2[f[k].first] : NULL, &S[f[k].first]); } }
     average(T.data()); average(S.data()); if (anyOblique) average(T2.data());
+    if (relaxBends > 0) { const double *B = &y[oBend]; double *dB = &d[oBend]; parfor(N, [&](int p, int q) { for (int i = p; i < q; i++) { double g = 0; for (const Even &e : even) g += ve[below + e.k]*e.g[i]; dB[i] = g - B[i]/relaxBends; T[i] -= B[i]/relaxBends; } }); }
 
     parfor(N, [&](int p, int q) { double e[256];
       for (int i0 = p; i0 < q; i0 += 256) { const int n = std::min(256, q - i0); for (int k = 0; k < n; k++) e[k] = (f0 - psi[i0+k])/b[i0+k]; vexp(e, n);
@@ -224,7 +235,7 @@ int main(int argc, char **argv)
   nThreads() = (int)in.num("threads", 1); m.el.mu = in.num("mu", 30); m.el.nu = in.num("nu", .25); const double rho = in.num("rho", 3);
   m.eta = 0.5*sqrt(m.el.mu*rho); m.f0 = in.num("f0", .6); m.v0 = in.num("v0", 1e-6); m.plate = in.num("plateRate", 1e-9);
   const std::string loading = in.text("loading", "plates"); if (loading != "plates" && loading != "backslip") die("loading = plates | backslip"); m.plates = loading == "plates";
-  m.width = in.num("plateWidth", 200); m.extTime = in.num("exteriorTime", 100)*YEAR; m.byDepth = in.num("exteriorByDepth", 1) != 0; m.bySide = in.num("exteriorBySide", 1) != 0; m.relax = in.num("relaxNormal", 1000)*YEAR; m.strength = in.num("crustStrength", 0); m.leastSig = in.num("leastNormalStress", .05); m.creepN = in.num("creepN", 3);
+  m.width = in.num("plateWidth", 200); m.extTime = in.num("exteriorTime", 100)*YEAR; m.byDepth = in.num("exteriorByDepth", 1) != 0; m.bySide = in.num("exteriorBySide", 1) != 0; m.relax = in.num("relaxNormal", 1000)*YEAR; m.strength = in.num("crustStrength", 0); m.leastSig = in.num("leastNormalStress", .05); m.relaxBends = in.num("relaxBends", 0)*YEAR; m.creepN = in.num("creepN", 3);
   const double tol = in.num("tolerance", 1e-4), tmax = in.num("maxTime")*YEAR, every = in.num("seriesEvery", .5)*YEAR, vOn = in.num("eventStart", 1e-2), vOff = in.num("eventEnd", 1e-3); const long maxSteps = (long)in.num("maxSteps", 1e12), chk = (long)in.num("strideCheckpoint", 5000);
   const double bandWidth = in.num("bandWidth", 2), bandTaper = in.num("bandTaper", .5), bandFactor = in.num("bandFactor", 1000), avgWidth = in.num("fabric_averageWidth", .1); m.nBand = (int)in.num("bandPoints", 30);
   m.beta = in.num("fabric_beta", 0); m.gammaF = in.num("fabric_gammaF", 1); m.tauC = in.num("fabric_tauC", 1); m.fabric = m.beta > 0; m.healT = in.num("cohesion_tauHeal", 0); m.healD = in.num("cohesion_Dheal", 1); m.cohesive = m.healT > 0;
@@ -251,6 +262,8 @@ int main(int argc, char **argv)
     m.nRock = g.n(); auto at = [&](const vec &v, double z) { size_t k = std::upper_bound(rz.begin(), rz.end(), z) - rz.begin(); k = std::min(rz.size() - 1, std::max((size_t)1, k)); return v[k-1] + (v[k] - v[k-1])*std::min(1., std::max(0., (z - rz[k-1])/(rz[k] - rz[k-1]))); };
     for (int r = 0; r < g.nz; r++) { double a = 0, t = 0; for (int k = 0; k < 40; k++) { const double z = g.ze[r] + (k + .5)/40*g.h(r); a += at(rA, z)/40; t += at(rT, z)/40; } m.rockA.push_back(a); rockTau.push_back(t); } }
   const double rake = in.num("rake", 0)*M_PI/180; if (!m.plates && rake != 0) { if (!m.anyOblique) die("rake: the fault needs <fault>_slip = oblique"); m.plate2 = m.plate*sin(rake); m.plate = fabs(cos(rake)) < 1e-12 ? 0 : m.plate*cos(rake); }
+  std::vector<int> goesOn(nf, -1); bool shaped = false; for (int k = 0; k < nf; k++) { shaped = shaped || !m.f[k].plane(); const std::string to = in.text(m.f[k].name + "_goesOn"); if (to.empty()) continue; for (int j = 0; j < nf; j++) if (j != k && m.f[j].name == to) goesOn[k] = j; if (goesOn[k] < 0) die(m.f[k].name + "_goesOn: no other fault " + to); }
+  if (m.relaxBends > 0 && m.anyOblique) die("relaxBends is for faults that slip along strike"); if (!shaped) m.relaxBends = 0;
   in.unread(); m.layout();
 
   for (int k = 0; k < nf; k++) { std::shared_ptr<SelfOperator> s; for (auto &q : m.self) if (q->same(m.f[k])) s = q; if (!s) s.reset(new SelfOperator(m.el, m.f[k])); m.self.push_back(s); }
@@ -264,6 +277,7 @@ int main(int argc, char **argv)
   printf("%d cells on %d faults, %d root cells%s%s; stress operators %.0f MB", N, nf, m.nRoot, m.fabric ? ", fabric" : "", m.cohesive ? ", cohesion" : "", mb); if (nf > 1 && m.cross[0]) printf(", faults %.1f km apart at the closest, rank up to %d", m.cross[0]->distance, m.cross[0]->rank()); if (m.anyBent) { int b = 0, j = 0; for (const Fault &g : m.f) { b += g.curved; j += g.joined[0] + g.joined[1]; } printf(", %d bent, %d joined ends", b, j); } if (m.anyOblique) { int o = 0; for (char q : m.oblique) o += q; printf(", %d with oblique slip", o); } printf("\n");
 
   if (wantTransfer) return transfer(m, out, argc == 4 ? atof(argv[3]) : m.f0);
+  if (m.relaxBends > 0) { m.evenSlip(goesOn); for (const auto &e : m.even) { printf("a metre of even slip on %s", m.f[e.k].name.c_str()); for (size_t j = 1; j < e.along.size(); j++) printf(", going on as %s", m.f[e.along[j]].name.c_str()); printf(": shear stress above 20 km"); for (int j = 0; j < nf; j++) { const Fault &g = m.f[j]; double s = 0, w = 0; for (int i = 0; i < g.cells(); i++) if (g.top + g.zc[i/g.nx]*g.sd < 20) { s += m.area[g.first + i]*e.g[g.first + i]; w += m.area[g.first + i]; } printf("%s %+.3f MPa on %s", j ? "," : "", s/w, g.name.c_str()); } printf("; relaxes in %g yr\n", m.relaxBends/YEAR); if (FILE *o = fopen((out + "/even_" + m.f[e.k].name + ".f64").c_str(), "wb")) { fwrite(e.g.data(), 8, e.g.size(), o); fclose(o); } } }
   if (m.nRock) { m.blocks.reset(new BlockOperator(m.el, m.grid)); mb = m.blocks->megabytes(); double bottom = -1; SteadyFlow s;
     for (const Fault &g : m.f) { const double b = g.top + g.ze[g.nz]*g.sd; if (b != bottom) { s.solve(b, m.grid.ze[m.grid.nz], m.rockN, [&](double z) { size_t k = std::upper_bound(rz.begin(), rz.end(), z) - rz.begin(); k = std::min(rz.size() - 1, std::max((size_t)1, k)); const double w = std::min(1., std::max(0., (z - rz[k-1])/(rz[k] - rz[k-1]))); return exp(log(rA[k-1]) + w*log(rA[k]/rA[k-1])); }); bottom = b; }
       m.link.emplace_back(new RockLink(m.el, g, m.grid, patch, in.num("rock_tolerance", .1), m.byDepth && g.nx*g.dx < 1e4)); m.link.back()->setPattern(s); mb += m.link.back()->megabytes(); if (FILE *o = fopen((out + "/pattern_" + g.name + ".f64").c_str(), "wb")) { const vec &v = m.link.back()->pattern; fwrite(v.data(), 8, v.size(), o); fclose(o); } }
