@@ -10,17 +10,17 @@
 #   that may slip up dip but have no reason to, against those that may not
 set -u
 here=$(cd "$(dirname "$0")" && pwd); work=${1:-$(mktemp -d)}; py=${PYTHON:-$HOME/venvs/scycle/bin/python}; export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1; bad=0
-make -s -C "$here" tests || exit 1; b=$here/bin; mkdir -p "$work"; rm -rf "$work"/{null,fab10,k5,four,flow,line,plain,bp3,free,bp5,whole,parts,stress,plates,halves}
+make -s -C "$here" tests || exit 1; b=$here/bin; mkdir -p "$work"; rm -rf "$work"/{null,fab10,k5,four,flow,line,plain,bp3,free,bp5,whole,parts,stress,plates,strong,halves}
 gen() { "$py" "$here/make_input.py" "$@" > /dev/null || exit 1; }
 for l in null fab10 k5; do gen two --two-d --dx 0.2 --Dc 0.02 --years 1200 --law $l --out "$work/$l"; done
 gen several --two-d --offsets -30 -10 10 30 --years 1000 --out "$work/four"; gen two --two-d --exterior 1 --years 900 --flow --set rock_patch=0.5 --out "$work/flow"; gen several --offsets 3 --strikes 0 --length 80 --dx 0.8 --Dc 0.03 --years 1 --exterior 1 --set maxSteps=900 --out "$work/plain"; gen several --offsets 3 --trace A -40 3 40 3 --dx 0.8 --Dc 0.03 --years 1 --exterior 1 --set maxSteps=900 --out "$work/line"; gen bp3 --dip 60 --dx 0.1 --years 640 --out "$work/bp3"; gen two --two-d --dx 0.2 --Dc 0.02 --years 1200 --law k5 --set A_slip=oblique --set B_slip=oblique --out "$work/free"
-gen bp5 --years 1000 --out "$work/bp5"; gen two --length 40 --dx 0.8 --Dc 0.08 --angle 15 --years 1 --out "$work/stress"; gen two --length 40 --dx 1.6 --Dc 0.16 --years 150 --relax 50 --out "$work/plates" --set A_strike=0 --set B_strike=35 --set seriesEvery=0.05; gen two --single --length 80 --dx 0.8 --Dc 0.08 --barrier 10 --exterior 0.02 --years 4 --out "$work/halves"; gen two --length 40 --dx 0.8 --Dc 0.08 --law k5 --angle 15 --years 60 --out "$work/whole"; gen two --length 40 --dx 0.8 --Dc 0.08 --law k5 --angle 15 --years 60 --out "$work/parts" --set maxSteps=700
+gen bp5 --years 1000 --out "$work/bp5"; gen two --length 40 --dx 0.8 --Dc 0.08 --angle 15 --years 1 --out "$work/stress"; gen two --length 40 --dx 1.6 --Dc 0.16 --years 150 --relax 50 --out "$work/plates" --set A_strike=0 --set B_strike=35 --set seriesEvery=0.05; gen two --length 40 --dx 1.6 --Dc 0.16 --years 150 --relax 5 --strength 0.02 --out "$work/strong" --set A_strike=0 --set B_strike=35 --set seriesEvery=0.05; gen two --single --length 80 --dx 0.8 --Dc 0.08 --barrier 10 --exterior 0.02 --years 4 --out "$work/halves"; gen two --length 40 --dx 0.8 --Dc 0.08 --law k5 --angle 15 --years 60 --out "$work/whole"; gen two --length 40 --dx 0.8 --Dc 0.08 --law k5 --angle 15 --years 60 --out "$work/parts" --set maxSteps=700
 (for l in null fab10 k5 four; do "$b/planar3d" "$work/$l/run.in" > "$work/$l.log"; done; "$b/test_okada" > "$work/okada.log") &
 (for l in null fab10 k5 four; do "$b/test_2d" "$work/$l" > "$work/$l.ref"; done) &
 ("$b/planar3d" "$work/flow/run.in" > "$work/flow.log"; "$b/test_2d" "$work/flow" > "$work/flow.ref") &
 ("$b/test_surface" > "$work/surface.log"; "$b/planar3d" "$work/plain/run.in" > "$work/plain.log"; "$b/planar3d" "$work/line/run.in" > "$work/line.log") &
 ("$b/planar3d" "$work/bp3/run.in" > "$work/bp3.log"; "$b/test_oblique" > "$work/oblique.log"; "$b/planar3d" "$work/free/run.in" > "$work/free.log") &
-("$b/test_rock" > "$work/rock.log"; "$b/planar3d" "$work/bp5/run.in" > "$work/bp5.log"; "$b/planar3d" "$work/plates/run.in" > "$work/plates.log"; "$b/planar3d" "$work/halves/run.in" > "$work/halves.log") &
+("$b/test_rock" > "$work/rock.log"; "$b/planar3d" "$work/bp5/run.in" > "$work/bp5.log"; "$b/planar3d" "$work/plates/run.in" > "$work/plates.log"; "$b/planar3d" "$work/strong/run.in" > "$work/strong.log"; "$b/planar3d" "$work/halves/run.in" > "$work/halves.log") &
 ("$b/planar3d" "$work/whole/run.in" > "$work/whole.log"; "$b/planar3d" "$work/parts/run.in" > "$work/parts.log"; sed -i.bak -e 's/^maxSteps.*//' "$work/parts/run.in"; "$b/planar3d" "$work/parts/run.in" >> "$work/parts.log"; "$b/test_elastic" > "$work/elastic.log") &
 wait
 for t in okada elastic rock surface oblique; do tail -1 "$work/$t.log" | grep -q "all checks passed" && echo "ok      $t" || { echo "FAILED  $t"; bad=1; }; done
@@ -54,10 +54,12 @@ L = ['source %.9g %.9g %g 90 %.9g %.9g %.9g %.9g' % (at('A', x[i]) + (ze[j], dx,
 q = np.array([[float(v) for v in l.split()] for l in subprocess.run([sys.argv[2] + '/coulomb'], input='\n'.join(L + ['receiver %.9g %.9g %.9g %g 90' % (at('B', x[i])[:2] + (zc[j], at('B', 0)[2])) for j, i in P]) + '\n', capture_output=True, text=True, check=True).stdout.splitlines()])
 e = np.abs(q - np.array([T[:, j, i] for j, i in P])).max()/np.abs(q).max(); i, j = int(np.floor(6/dx + .5*nx)), int(np.searchsorted(ze, 5)) - 1; c = T[0, j, i] - .4*T[1, j, i]
 say(e < 5e-3 and abs(float(r['next_coulomb_MPa']) - c) < 1e-4, 'stress on the other fault from an earthquake: within %.1e of the sum over all cells' % e)
-c = np.fromfile(w + '/plates/checkpoint.bin'); N, nz = int(c[2]), len(np.fromfile(w + '/plates/fields/A_ze.f64')) - 1; P = c[12 + 4*N + 4*nz + 2]; q = rd(w + '/plates/series.csv'); t = np.array([float(v['time_yr']) for v in q]); y = np.array([float(v['B_exteriorSlip_m']) for v in q])*np.sin(np.radians(35))
-p = 0; T = 50.   # in each interval the slip grows evenly: dP/dt = -2 mu/(1 - nu)/200 km dy/dt - P/T
-for i in range(1, len(t)): h = t[i] - t[i-1]; r = -2*30/.75/200*(y[i] - y[i-1])/h; p = p*np.exp(-h/T) + r*T*(1 - np.exp(-h/T))
-say(abs(P/p - 1) < 1e-2 and p < -1e-3, 'stress across the plates from a fault at 35 degrees, 150 yr, relaxing in 50: %.4f MPa, from its slip %.4f' % (P, p))
+for name, T, Y in (('plates', 50., 0.), ('strong', 5., .02)):   # in each interval the slip grows evenly: dP/dt = -2 mu/(1 - nu)/200 km dy/dt - (P beyond the strength Y)/T
+    c = np.fromfile(w + '/' + name + '/checkpoint.bin'); N, nz = int(c[2]), len(np.fromfile(w + '/' + name + '/fields/A_ze.f64')) - 1; P = c[12 + 4*N + 4*nz + 2]; q = rd(w + '/' + name + '/series.csv'); t = np.array([float(v['time_yr']) for v in q]); y = np.array([float(v['B_exteriorSlip_m']) for v in q])*np.sin(np.radians(35)); p = 0
+    for i in range(1, len(t)):
+        r = -2*30/.75/200*(y[i] - y[i-1])/(t[i] - t[i-1])
+        for k in range(40): p += (t[i] - t[i-1])/40*(r - (p + Y if p < -Y else p - Y if p > Y else 0)/T)
+    say(abs(P/p - 1) < 1e-2 and p < -1e-3, 'stress across the plates from a fault at 35 degrees, 150 yr, %s: %.4f MPa, from its slip %.4f' % ('relaxing in 50' if Y == 0 else 'yielding beyond %.2f MPa' % Y, P, p))
 c = np.fromfile(w + '/halves/checkpoint.bin'); N, nz = int(c[2]), len(np.fromfile(w + '/halves/fields/A_ze.f64')) - 1; s = c[12 + 3*N:12 + 4*N].reshape(nz, -1); m = s.shape[1]//2; x = c[12 + 4*N:12 + 4*N + 2*nz].reshape(2, nz)   # exterior slip of each row: left, right
 near, far = s[:, :m].mean(1), s[:, m:].mean(1); k = near > .01; e = max(np.abs(x[0]/near - 1)[k].max(), np.abs(x[1]/far - 1)[k].max())   # the lag of a week hardly shows after four years
 say(near[0] > 2*far[0] and e < .02, 'the halves of a fault slip %.3f and %.3f m at the surface, the ground beyond them %.3f and %.3f m; all depths within %.1f %%' % (near[0], far[0], x[0, 0], x[1, 0], 100*e))

@@ -52,6 +52,7 @@ p.add_argument('--flow', action='store_true', help='rock that flows, instead of 
 p.add_argument('--flow-rows', type=float, nargs='+', default=[21, 25, 0, 36, 42, 50, 60, 75, 100], metavar='KM', help='depths between the rows of blocks; 0 stands for the bottom of the faults')
 p.add_argument('--flow-grid', type=float, nargs=4, default=None, metavar=('NX', 'NY', 'DX', 'DY'), help='blocks along and across the plate motion and their size (km; default 16 x 32 over 200 km across and 40 km more than the faults at each end)')
 p.add_argument('--relax', type=float, default=1000.0, help='relaxation time of the normal stress (yr; 0: never)')
+p.add_argument('--strength', type=float, default=0.0, help='the crust bears this much (MPa) of the push across the plates and of changes of normal stress, and yields, with --relax as its time, only beyond it (0: always)')
 p.add_argument('--exterior', type=float, default=100.0, help='time constant with which each fault, beyond its ends and below, follows its own slip (yr)')
 p.add_argument('--dips', type=float, nargs='+', default=[90.0], metavar='DEG', help='several: to the right of strike')
 p.add_argument('--oblique', nargs='+', default=[], metavar='NAME', help='several: faults that slip up and down dip as well as along strike')
@@ -127,6 +128,7 @@ else:
     lines = (['# one fault; law %s' % q.law, 'faults = A'] if q.single else ['# %d faults; law %s' % (len(faults), q.law), 'faults = ' + ' '.join(f[0] for f in faults)] if q.case == 'several'
               else ['# two faults, strikes %g deg apart, %g km in the middle; law %s' % (q.angle, q.distance, q.law), 'faults = A B']) + lines + ['nx = %d' % nx, 'nz = %d' % nz, 'dx = %.12g' % dx, 'loading = plates', 'plateRate = %g' % Vp, 'plateWidth = 200',
               'exteriorTime = %g' % q.exterior, 'relaxNormal = %g' % q.relax, 'maxTime = %g' % (q.years or 3000), 'bandWidth = 2', 'bandTaper = 0.5', 'bandFactor = 1000']
+    if q.strength > 0: lines += ['crustStrength = %g' % q.strength]
     if q.flow:
         g = q.flow_grid or ([1, 40, 1e5, 5] if q.two_d else [16, 32, (max(2*np.abs(np.array(traces[f[0]], float)[::2]).max() if f[0] in traces else 2*abs(f[1]) + f[4] for f in faults) + 80)/16, 6.25]); zr = np.linspace(0, max(q.flow_rows), 2*int(max(q.flow_rows)) + 1); rows = np.array([v or q.bottom for v in q.flow_rows])
         T = np.interp(zr, [0, 50, 500], [283.15, 1488.15, 1623.15]); A0 = 1585*np.exp(-41570/T); ar, br = np.interp(zr, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]), np.interp(zr, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])

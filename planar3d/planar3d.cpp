@@ -88,7 +88,7 @@ struct Model
       for (int e = 0; e < 2; e++) if (!g.joined[e]) { const Frame &c = e ? g.col.back() : g.col.front(); const double x = c.x + (e ? .5 : -.5)*g.dx*c.t[0], w = std::max(0., e == (c.t[0] > 0) ? hi - x : x - lo)/(hi - lo); a += w*c.t[0]; b += w*c.t[1]; } reach[k] = {{a, b}}; } }
   // faults that slip up and down dip as well (oblique.hpp): friction acts on the size of the shear stress and slips along it. Second components in the state: shear stress along dip, up-dip slip, their exteriors
   std::vector<char> oblique; bool anyOblique = false; std::vector<std::unique_ptr<ObliqueSelf>> twoSelf; std::vector<std::unique_ptr<ObliquePair>> twoOwn, twoPair; double plate2 = 0; vec ve2, size1, dir1, dir2, W1, W2, U2, T2; int oTau2 = 0, oSlip2 = 0, oExt2 = 0;
-  int N = 0, nBand = 0, nRoot = 0; double eta, f0, v0, plate, width, extTime, relax, creepN, beta = 0, gammaF = 1, tauC = 1, healT = 1, healD = 1; bool plates, fabric = false, cohesive = false, creeps = false;
+  int N = 0, nBand = 0, nRoot = 0; double strength = 0, eta, f0, v0, plate, width, extTime, relax, creepN, beta = 0, gammaF = 1, tauC = 1, healT = 1, healD = 1; bool plates, fabric = false, cohesive = false, creeps = false;
   vec a, b, Dc, sig0, G, Cmax, area, total;                // per cell; area/total: weight in the fault's mean
   std::vector<int> owner, root, rootOf;                    // fault of a cell; index among the root cells (-1: none), and back
   vec Gb, avg; int avgHalf = 0;                            // creep coefficient of each point across the root times its width; weights of the strain-rate average
@@ -108,6 +108,8 @@ struct Model
   // power-law flow of the blocks under their stress; engineering shear strains
   void flowRates(const double *s) { const int m = nRock, row = m/grid.nz; for (int i = 0; i < m; i++) { const double p = (s[i] + s[m+i] + s[2*m+i])/3, a = s[i] - p, b = s[m+i] - p, c = s[2*m+i] - p, u = s[3*m+i], v = s[4*m+i], w = s[5*m+i], t2 = .5*(a*a + b*b + c*c) + u*u + v*v + w*w, g = rockA[i/row]*(rockN == 3 ? t2 : pow(t2, .5*(rockN - 1)));
       flow[i] = .5*g*a; flow[m+i] = .5*g*b; flow[2*m+i] = .5*g*c; flow[3*m+i] = g*u; flow[4*m+i] = g*v; flow[5*m+i] = g*w; } }
+
+  double beyond(double x) const { return strength <= 0 ? x : x > strength ? x - strength : x < -strength ? x + strength : 0; }   // the stress that makes the crust yield
 
   void rates(const vec &y, vec &d)
   {
@@ -149,7 +151,7 @@ struct Model
       std::copy(ve.begin(), ve.end(), &d[oExt]); if (anyOblique) std::copy(ve2.begin(), ve2.end(), &d[oExt2]);
       if (nRock) { flowRates(&y[oRock]); const int row = nRock/grid.nz; const double all = row*grid.dx*grid.dy*grid.ze[grid.nz], Ly = grid.ny*grid.dy*1e3; for (int k = 0; k < nf; k++) { const double *q = link[k]->pattern.data(), v = ve[below + k]; for (int i = 0; i < 6*nRock; i++) flow[i] -= v*q[i]; }
         for (int i = 0; i < nRock; i++) { const double w = grid.volume(i/row)/all*Ly; along += w*flow[3*nRock + i]; across += w*flow[nRock + i]; } }   // what the rock takes up besides, a mean from the surface to the bottom of the blocks
-      Sxy = el.mu*(plate - along)/width; Syy = -2*el.mu/(1 - el.nu)*across/width; Pyy = relax > 0 ? Syy - y[oP]/relax : Syy; }                   // GPa m/km = MPa; no strain along the plates, free top and base
+      Sxy = el.mu*(plate - along)/width; Syy = -2*el.mu/(1 - el.nu)*across/width; Pyy = relax > 0 ? Syy - beyond(y[oP])/relax : Syy; }                   // GPa m/km = MPa; no strain along the plates, free top and base
     else { if (anyOblique) { for (int i = 0; i < N; i++) { const double v = V[i] + Vc[i]; W1[i] = dir1[i]*v; W2[i] = dir2[i]*v; } ve2.assign(below + nf, plate2); std::copy(ve2.begin(), ve2.end(), &d[oExt2]); } std::copy(ve.begin(), ve.end(), &d[oExt]); }
 
     d[oP] = Pyy;
@@ -173,7 +175,7 @@ struct Model
       for (int i0 = p; i0 < q; i0 += 256) { const int n = std::min(256, q - i0); for (int k = 0; k < n; k++) e[k] = (f0 - psi[i0+k])/b[i0+k]; vexp(e, n);
         for (int k = 0; k < n; k++) { const int i = i0 + k; const Local &g = loc[i];
           const double lt = g.t[0]*(Pyy*el.nu*g.n[0] + Sxy*g.n[1]) + g.t[1]*(Sxy*g.n[0] + Pyy*g.n[1]), ln = -(g.n[0]*(Syy*el.nu*g.n[0] + Sxy*g.n[1]) + g.n[1]*(Sxy*g.n[0] + Syy*g.n[1]));
-          const double dp = b[i]*v0/Dc[i]*(e[k] - fabs(V[i])/v0), ds = S[i] + ln - (relax > 0 ? (sig[i] - sig0[i])/relax : 0); double x = tau[i], dC = 0;
+          const double dp = b[i]*v0/Dc[i]*(e[k] - fabs(V[i])/v0), ds = S[i] + ln - (relax > 0 ? beyond(sig[i] - sig0[i])/relax : 0); double x = tau[i], dC = 0;
           if (cohesive) { const double C = y[oC + i]; dC = (Cmax[i] - C)/healT - C*fabs(V[i])/healD; d[oC + i] = dC; x = x > C ? x - C : x < -C ? x + C : 0; }
           d[oPsi + i] = dp; d[oSig + i] = ds;
           if (anyOblique) { d[oSlip + i] = W1[i]; d[oSlip2 + i] = W2[i]; if (!oblique[owner[i]]) d[oTau2 + i] = 0; else {   // the size of the stress as below; its direction turns with what the stress rate has across it
@@ -217,7 +219,7 @@ int main(int argc, char **argv)
   nThreads() = (int)in.num("threads", 1); m.el.mu = in.num("mu", 30); m.el.nu = in.num("nu", .25); const double rho = in.num("rho", 3);
   m.eta = 0.5*sqrt(m.el.mu*rho); m.f0 = in.num("f0", .6); m.v0 = in.num("v0", 1e-6); m.plate = in.num("plateRate", 1e-9);
   const std::string loading = in.text("loading", "plates"); if (loading != "plates" && loading != "backslip") die("loading = plates | backslip"); m.plates = loading == "plates";
-  m.width = in.num("plateWidth", 200); m.extTime = in.num("exteriorTime", 100)*YEAR; m.byDepth = in.num("exteriorByDepth", 1) != 0; m.bySide = in.num("exteriorBySide", 1) != 0; m.relax = in.num("relaxNormal", 1000)*YEAR; m.creepN = in.num("creepN", 3);
+  m.width = in.num("plateWidth", 200); m.extTime = in.num("exteriorTime", 100)*YEAR; m.byDepth = in.num("exteriorByDepth", 1) != 0; m.bySide = in.num("exteriorBySide", 1) != 0; m.relax = in.num("relaxNormal", 1000)*YEAR; m.strength = in.num("crustStrength", 0); m.creepN = in.num("creepN", 3);
   const double tol = in.num("tolerance", 1e-4), tmax = in.num("maxTime")*YEAR, every = in.num("seriesEvery", .5)*YEAR, vOn = in.num("eventStart", 1e-2), vOff = in.num("eventEnd", 1e-3); const long maxSteps = (long)in.num("maxSteps", 1e12), chk = (long)in.num("strideCheckpoint", 5000);
   const double bandWidth = in.num("bandWidth", 2), bandTaper = in.num("bandTaper", .5), bandFactor = in.num("bandFactor", 1000), avgWidth = in.num("fabric_averageWidth", .1); m.nBand = (int)in.num("bandPoints", 30);
   m.beta = in.num("fabric_beta", 0); m.gammaF = in.num("fabric_gammaF", 1); m.tauC = in.num("fabric_tauC", 1); m.fabric = m.beta > 0; m.healT = in.num("cohesion_tauHeal", 0); m.healD = in.num("cohesion_Dheal", 1); m.cohesive = m.healT > 0;
