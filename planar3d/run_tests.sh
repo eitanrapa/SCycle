@@ -7,10 +7,11 @@
 #   9 the rock that flows: stresses of its blocks, its steady flow under a fault (test_rock), and the 2D limit with it against the independent program,
 #   10 bent faults and faults that touch: their stress operator against the sum of all pieces (test_surface), and a straight fault given as a trace against the plain one,
 #   11 slip along strike and up dip: the stress operators against the sum of all pieces (test_oblique), the SCEC benchmark BP3-QD for a thrust that dips 60 degrees, and faults
-#   that may slip up dip but have no reason to, against those that may not
+#   that may slip up dip but have no reason to, against those that may not,
+#   12 a number that is none in the state stops a run with a message
 set -u
 here=$(cd "$(dirname "$0")" && pwd); work=${1:-$(mktemp -d)}; py=${PYTHON:-$HOME/venvs/scycle/bin/python}; export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1; bad=0
-make -s -C "$here" tests || exit 1; b=$here/bin; mkdir -p "$work"; rm -rf "$work"/{null,fab10,k5,four,flow,line,plain,bp3,free,bp5,whole,parts,stress,plates,strong,halves}
+make -s -C "$here" tests || exit 1; b=$here/bin; mkdir -p "$work"; rm -rf "$work"/{null,fab10,k5,four,flow,line,plain,bp3,free,bp5,whole,parts,stress,plates,strong,halves,none}
 gen() { "$py" "$here/make_input.py" "$@" > /dev/null || exit 1; }
 for l in null fab10 k5; do gen two --two-d --dx 0.2 --Dc 0.02 --years 1200 --law $l --out "$work/$l"; done
 gen several --two-d --offsets -30 -10 10 30 --years 1000 --out "$work/four"; gen two --two-d --exterior 1 --years 900 --flow --set rock_patch=0.5 --out "$work/flow"; gen several --offsets 3 --strikes 0 --length 80 --dx 0.8 --Dc 0.03 --years 1 --exterior 1 --set maxSteps=900 --out "$work/plain"; gen several --offsets 3 --trace A -40 3 40 3 --dx 0.8 --Dc 0.03 --years 1 --exterior 1 --set maxSteps=900 --out "$work/line"; gen bp3 --dip 60 --dx 0.1 --years 640 --out "$work/bp3"; gen two --two-d --dx 0.2 --Dc 0.02 --years 1200 --law k5 --set A_slip=oblique --set B_slip=oblique --out "$work/free"
@@ -23,6 +24,7 @@ gen bp5 --years 1000 --out "$work/bp5"; gen two --length 40 --dx 0.8 --Dc 0.08 -
 ("$b/test_rock" > "$work/rock.log"; "$b/planar3d" "$work/bp5/run.in" > "$work/bp5.log"; "$b/planar3d" "$work/plates/run.in" > "$work/plates.log"; "$b/planar3d" "$work/strong/run.in" > "$work/strong.log"; "$b/planar3d" "$work/halves/run.in" > "$work/halves.log") &
 ("$b/planar3d" "$work/whole/run.in" > "$work/whole.log"; "$b/planar3d" "$work/parts/run.in" > "$work/parts.log"; sed -i.bak -e 's/^maxSteps.*//' "$work/parts/run.in"; "$b/planar3d" "$work/parts/run.in" >> "$work/parts.log"; "$b/test_elastic" > "$work/elastic.log") &
 wait
+cp -R "$work/whole" "$work/none"; "$py" -c "import numpy as np, sys; p = sys.argv[1]; c = np.fromfile(p + '/checkpoint.bin'); N = int(c[2]); c[12 + N + 5] = float('nan'); c[4] = 0.; c.tofile(p + '/checkpoint.bin')" "$work/none"; sed -i.bak "s#^outputDir.*#outputDir = $work/none#" "$work/none/run.in"; "$b/planar3d" "$work/none/run.in" > "$work/none.log" 2>&1; [ $? != 0 ] && grep -q "time step too small" "$work/none.log" && echo "ok      a number that is none stops the run" || { echo "FAILED  a number that is none stops the run"; bad=1; }
 for t in okada elastic rock surface oblique; do tail -1 "$work/$t.log" | grep -q "all checks passed" && echo "ok      $t" || { echo "FAILED  $t"; bad=1; }; done
 "$py" - "$work" "$b" <<'PY' || bad=1
 import csv, sys

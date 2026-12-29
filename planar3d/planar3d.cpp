@@ -287,11 +287,12 @@ int main(int argc, char **argv)
     parfor(m.size, [=](int p, int q) { for (int i = p; i < q; i++) py1[i] = py[i] + h*(2*p1[i] + 3*p2[i] + 4*p3[i])/9; }); m.rates(y1, k4);
     std::vector<double> part(64, 0.); double *pp = part.data(); const double *p4 = k4.data(); // largest error: psi, tau and sig as friction, Phi, the blocks' stress
     { const int nt = std::max(1, std::min(nThreads(), 64)); parfor(nt, [&, pp, p4](int a, int b) { for (int w = a; w < b; w++) { double e = 0; for (int o = 0; o < 5; o++) { const int off = o == 0 ? m.oPsi : o == 1 ? m.oTau : o == 2 ? m.oSig : o == 3 ? m.oPhi : m.oRock, n = o < 3 ? N : o == 3 ? m.oRock - m.oPhi : m.size - m.oRock;
-          for (int i = (int)((long)n*w/nt); i < (int)((long)n*(w + 1)/nt); i++) { const int j = off + i; const double q = fabs(h*(-5*p1[j]/72 + p2[j]/12 + p3[j]/9 - p4[j]/8))/(o == 0 ? es : o >= 3 ? 10. : m.sig0[i]); if (!(q <= e)) e = q; } } pp[w] = e; } }); }
-    if (m.anyOblique) { double e = 0; for (int i = 0; i < N; i++) { const int j = m.oTau2 + i; const double q = fabs(h*(-5*p1[j]/72 + p2[j]/12 + p3[j]/9 - p4[j]/8))/m.sig0[i]; if (!(q <= e)) e = q; } part[0] = !(e <= part[0]) ? e : part[0]; }
-    double er = 0; for (double q : part) if (!(q <= er)) er = q;
+          for (int i = (int)((long)n*w/nt); i < (int)((long)n*(w + 1)/nt); i++) { const int j = off + i; const double q = fabs(h*(-5*p1[j]/72 + p2[j]/12 + p3[j]/9 - p4[j]/8))/(o == 0 ? es : o >= 3 ? 10. : m.sig0[i]); if (!(q <= e)) { e = q; if (q != q) { o = 5; break; } } } } pp[w] = e; } }); }   // a number that is none ends the search, or the next one would hide it
+    if (m.anyOblique) { double e = 0; for (int i = 0; i < N; i++) { const int j = m.oTau2 + i; const double q = fabs(h*(-5*p1[j]/72 + p2[j]/12 + p3[j]/9 - p4[j]/8))/m.sig0[i]; if (!(q <= e)) e = q; } if (part[0] == part[0] && !(e <= part[0])) part[0] = e; }
+    double er = 0; for (double q : part) if (!(q <= er)) { er = q; if (q != q) break; }
     er /= tol; if (!(er == er) || std::isinf(er)) er = 1e6;
-    if (er > 1) { rejected++; h *= std::max(.2, .9*pow(er, -1/3.)); if (h < 1e-9) die("time step too small"); continue; }
+    if (er > 1) { rejected++; h *= std::max(.2, .9*pow(er, -1/3.)); if (h < 1e-9) { int c = 0; for (int i = 0; i < N; i++) if (!(y[m.oSig + i] >= y[m.oSig + c])) c = i; const Fault &g = m.f[m.owner[c]]; const int i = c - g.first; char w[300];
+        snprintf(w, sizeof w, "time step too small at step %ld, %.4f yr. The least normal stress is %.3g MPa, on %s at x = %.1f km along strike and %.1f km depth (shear stress %.3g MPa, slip %.3g m)", step, t/YEAR, y[m.oSig + c], g.name.c_str(), g.xs(i % g.nx), g.top + g.zc[i/g.nx]*g.sd, y[m.oTau + c], y[m.oSlip + c]); checkpoint(); die(w); } continue; }
     t += h; y.swap(y1); k1.swap(k4); step++; 
     h *= std::min(3., std::max(.3, .9*pow(std::max(er, 1e-8), -.7/3)*pow(eold, .4/3))); eold = std::max(er, 1e-4);
 
