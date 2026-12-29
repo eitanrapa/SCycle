@@ -57,6 +57,7 @@ p.add_argument('--exterior', type=float, default=100.0, help='time constant with
 p.add_argument('--dips', type=float, nargs='+', default=[90.0], metavar='DEG', help='several: to the right of strike')
 p.add_argument('--oblique', nargs='+', default=[], metavar='NAME', help='several: faults that slip up and down dip as well as along strike')
 p.add_argument('--trace', action='append', nargs='+', default=[], metavar=('NAME', 'X'), help='several: a fault as a line through the points x y x y ... (km), from left to right; it still needs an entry in --offsets')
+p.add_argument('--through', action='append', nargs=2, default=[], metavar=('A', 'B'), help='several: B goes on from the right end of A, both given by --trace: the corner between them is rounded too')
 p.add_argument('--round', type=float, default=10.0, help='length (km) over which the corners of a --trace turn')
 p.add_argument('--joined', action='append', default=[], metavar='NAME:END', help='several: the left, right or both ends of a fault are joined to another')
 p.add_argument('--trigger', default='A', help='name of the fault that breaks first, or none')
@@ -111,9 +112,12 @@ else:
     a = np.interp(z, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]); b = np.interp(z, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])
     a0, b0 = a, b
     T = np.interp(z, [0, 50, 500], [283.15, 1488.15, 1623.15]); creepA = 1585*np.exp(-41570/T)*q.mantle_visc**(-3*ramp((z - 33)/5)); band = ramp((z - 13)/3)*ramp((q.weak_bottom + .5 - z)/.5)
+    columns = {n: curve([float(v) for v in t], dx, q.round)[0] for n, t in traces.items()}
+    for n1, n2 in q.through:
+        t = [[float(v) for v in traces[n]] for n in (n1, n2)]; c = curve(t[0] + t[1][2:], dx, q.round)[0]; k = len(columns[n1]); columns[n1], columns[n2] = c[:k], c[k:]
     for name, x0, y0, st, length in faults:
         if name in traces:
-            c, d1 = curve([float(v) for v in traces[name]], dx, q.round); n1 = len(c); put(name, 'trace', c, c.shape)   # cells of dx: the line is stretched by less than half a cell in all
+            c = columns[name]; n1 = len(c); put(name, 'trace', c, c.shape)   # cells of dx: the line is stretched by less than half a cell in all
         else: n1 = count(length)
         L = n1*dx; x = (np.arange(n1) + .5 - .5*n1)*dx; s = (nz, n1)
         far = np.abs(x)*(((x > 0) | (joined.get(name) not in ('left', 'both'))) & ((x < 0) | (joined.get(name) not in ('right', 'both'))))   # no taper at a joined end

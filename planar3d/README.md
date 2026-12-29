@@ -41,7 +41,7 @@ A bent fault is given by points, a junction by the ends that meet there:
 python3 planar3d/make_input.py several --offsets 0 0 --trace A -60 0 0 0 60 -20 --trace B 2 0.3 50 30 --joined B:left --law k5 --exterior 1 --flow --out data/planar3d/branch
 ```
 
-`--round` (10 km) is the length over which a corner turns. Slip on a bend pushes across it, more with every metre, so that the normal stress there grows until the crust yields (`relaxNormal`). A run writes a checkpoint every 5000 steps and when it is stopped with Ctrl-C or SIGTERM;
+`--round` (10 km) is the length over which a corner turns; `--through A B` rounds the corner where B goes on from A as well, without which the stress there has no limit. Slip on a bend pushes across it, more with every metre, so that the normal stress there grows until the crust yields (`relaxNormal`). A run writes a checkpoint every 5000 steps and when it is stopped with Ctrl-C or SIGTERM;
 starting it again goes on from there, bit for bit. To start afresh, delete `checkpoint.bin`.
 
 | output | content |
@@ -77,6 +77,7 @@ published: the first unclamped the part of the Çardak fault where the second be
 | `exteriorByDepth` | 1: beyond its ends a fault goes on at each depth's own rate; 0: at one rate for all depths, as in runs before 2026-12-28 (1) |
 | `exteriorBySide` | 1: beyond each end a fault goes on after its nearer half; 0: on both sides after its whole length (1) |
 | `relaxNormal` | time constant with which the normal stress returns to its initial value, and with which the stress across the plates relaxes (years, 1000; 0: never) |
+| `leastNormalStress` | a fault does not open: friction has at least this share of its normal stress at the start (0.05) |
 | `crustStrength` | the crust yields, with that time constant, only for what these stresses exceed (MPa, 0) |
 | `creepN`, `bandWidth`, `bandTaper`, `bandFactor`, `bandPoints` | the root: exponent, width and edge (km), weakening of the prefactor, points across half of it (3, 2, 0.5, 1000, 30) |
 | `fabric_beta`, `fabric_gammaF`, `fabric_tauC`, `fabric_averageWidth` | the fabric law of SCycle (off; seconds, km) |
