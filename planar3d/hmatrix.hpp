@@ -10,8 +10,9 @@ struct Cloud { vec p, r; int n() const { return r.size(); } void add(double x, d
 /*
  * y += K x between elements at any place and in any direction: K[(i, a), (j, b)] is the value a (of mr) at receiver i from the source j of kind b (of ms). Vectors go kind by
  * kind: x[b*n + j], y[a*m + i]. A hierarchical matrix: both clouds are halved into trees of boxes; two boxes whose smaller size is below eta times their distance make a block
- * that is compressed to A B^T by adaptive cross approximation, and boxes that are too close are halved until they have no more than leaf elements and are kept in full. The
- * error allowed per entry is a fraction tol of the block's root mean square entry, or of the typical one of the whole matrix where that is larger.
+ * that is compressed to A B^T by adaptive cross approximation, and boxes that are too close are halved until they have no more than leaf elements and are kept in full (or, with
+ * squeeze, compressed too where that helps: for kernels without a peak at short distance). The
+ * error allowed per entry is a fraction tol of the block's root mean square entry, or of the typical one of the whole matrix where that is larger, or floor if that is larger still.
  */
 class HMatrix
 {
@@ -67,14 +68,14 @@ private:
     b.A.assign(A.begin(), A.end()); b.B.assign(B.begin(), B.end()); }
 
 public:
-  HMatrix(const Cloud &R, const Cloud &S, int mr, int ms, const Pair &f, double tol = 1e-3, double eta = 1.5, int leaf = 40) : _mr(mr), _ms(ms), _m(R.n()), _n(S.n()), _leaf(leaf), _eta(eta) {
+  HMatrix(const Cloud &R, const Cloud &S, int mr, int ms, const Pair &f, double tol = 1e-3, double eta = 1.5, int leaf = 40, double floor = 0, bool squeeze = false) : _mr(mr), _ms(ms), _m(R.n()), _n(S.n()), _leaf(leaf), _eta(eta) {
     if (!_m || !_n) return;
     grow(R, _R); grow(S, _S); divide(0, 0); auto cost = [&](const Block &b) { const Node &p = _R.node[b.r], &q = _S.node[b.s]; const double m = p.end - p.begin, n = q.end - q.begin; return b.rank < 0 ? m*n : 30*(m + n); };
     std::sort(_b.begin(), _b.end(), [&](const Block &p, const Block &q) { const double u = cost(p), v = cost(q); return u > v || (u == v && (p.r < q.r || (p.r == q.r && p.s < q.s))); });
     vec rms(_b.size(), 0.); vec k(mr*ms); for (size_t t = 0; t < _b.size(); t++) { const Node &p = _R.node[_b[t].r], &q = _S.node[_b[t].s]; for (int c = 0; c < 9; c++) { f(_R.order[p.begin + (p.end - p.begin - 1)*(c % 3)/2], _S.order[q.begin + (q.end - q.begin - 1)*(c/3)/2], k.data()); for (double x : k) rms[t] += x*x/9/(mr*ms); } rms[t] = sqrt(rms[t]); }
     std::vector<int> o(_b.size()); for (size_t t = 0; t < o.size(); t++) o[t] = t; std::sort(o.begin(), o.end(), [&](int p, int q) { return rms[p] < rms[q]; }); double typical = 0, sum = 0;   // the median over all entries
     for (int t : o) { const Node &p = _R.node[_b[t].r], &q = _S.node[_b[t].s]; sum += (double)(p.end - p.begin)*(q.end - q.begin); typical = rms[t]; if (sum > .5*_m*_n) break; }
-    parfor(nThreads(), [&](int p, int q) { for (int w = p; w < q; w++) for (size_t t = w; t < _b.size(); t += nThreads()) { if (_b[t].rank < 0) fill(f, _b[t]); else compress(f, _b[t], tol*std::max(typical, rms[t])); } }); }
+    parfor(nThreads(), [&](int p, int q) { for (int w = p; w < q; w++) for (size_t t = w; t < _b.size(); t += nThreads()) { if (_b[t].rank < 0 && squeeze) _b[t].rank = 0; if (_b[t].rank < 0) fill(f, _b[t]); else compress(f, _b[t], std::max(floor, tol*std::max(typical, rms[t]))); } }); }
   double megabytes() const { double s = 0; for (const Block &b : _b) s += 4e-6*(b.A.size() + b.B.size()); return s; }
   int blocks() const { return _b.size(); }
   int rank() const { int s = 0; for (const Block &b : _b) s = std::max(s, b.rank); return s; }

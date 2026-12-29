@@ -8,6 +8,7 @@
         --law null | fab10 | k2 | k5: no evolving strength; fabric with a 30-yr memory; with a 300-yr memory; that and healing cohesion.
         --two-d: parallel faults of one cell 100,000 km long along strike, the 2D problem that test_2d solves independently.
   several   any number of such faults, named A, B, C, ...: --offsets across the plate motion (km), and in the same order --strikes, --lengths and --along (or one value for all).
+            --trace A x y x y ... gives fault A as a line through points (km) instead, with rounded corners; --joined A:right that another fault takes over at an end (it then has no taper there).
 
   --flow: the rock beside and below the roots flows by the same creep law, in blocks from 21 to 100 km; the faults then end with their weak roots (--weak-bottom), and what goes on below is each fault's own steady flow.
 
@@ -48,6 +49,9 @@ p.add_argument('--flow-rows', type=float, nargs='+', default=[21, 25, 0, 36, 42,
 p.add_argument('--flow-grid', type=float, nargs=4, default=None, metavar=('NX', 'NY', 'DX', 'DY'), help='blocks along and across the plate motion and their size (km; default 16 x 32 over 200 km across and 40 km more than the faults at each end)')
 p.add_argument('--relax', type=float, default=1000.0, help='relaxation time of the normal stress (yr; 0: never)')
 p.add_argument('--exterior', type=float, default=100.0, help='time constant with which each fault, beyond its ends and below, follows its own slip (yr)')
+p.add_argument('--trace', action='append', nargs='+', default=[], metavar=('NAME', 'X'), help='several: a fault as a line through the points x y x y ... (km), from left to right; it still needs an entry in --offsets')
+p.add_argument('--round', type=float, default=10.0, help='length (km) over which the corners of a --trace turn')
+p.add_argument('--joined', action='append', default=[], metavar='NAME:END', help='several: the left, right or both ends of a fault are joined to another')
 p.add_argument('--trigger', default='A', help='name of the fault that breaks first, or none')
 p.add_argument('--two-d', action='store_true')
 p.add_argument('--single', action='store_true', help='only fault A, along the plate motion')
@@ -63,6 +67,14 @@ else: faults = [('A', 0., 0., 0., q.length)] if q.single else [('A', 0., -.5*q.d
 if q.trigger not in [f[0] for f in faults] + ['none']: p.error('--trigger: %s, or none' % ', '.join(f[0] for f in faults))
 
 if q.flow: q.bottom = q.weak_bottom + .5
+def curve(points, dx, turn):   # middles of the columns: x, y, strike; the corners of the line turn over a length, the total length is a whole number of cells
+    P = np.array(points, float).reshape(-1, 2); d = np.diff(P, axis=0); L = np.hypot(*d.T); s = np.r_[0, np.cumsum(L)]; n = int(round(s[-1]/dx)); h = s[-1]/n/20; f = (np.arange(-20*n, 40*n) + .5)*h; a = np.unwrap(np.arctan2(d[:, 1], d[:, 0]))[np.clip(np.searchsorted(s, f) - 1, 0, len(L) - 1)]
+    w = max(1, int(round(turn/h/2))); k = 1 + np.cos(np.pi*np.arange(-w, w + 1)/(w + 1)); a = np.convolve(a, k/k.sum(), 'same')[20*n:40*n]; X = np.cumsum(np.c_[np.cos(a), np.sin(a)]*h, axis=0) - .5*h*np.c_[np.cos(a), np.sin(a)]; X += P.mean(axis=0)*0 + .5*(P[0] + P[-1]) - .5*(X[0] + X[-1]); m = lambda v: v.reshape(n, 20).mean(axis=1)
+    return np.c_[m(X[:, 0]), m(X[:, 1]), np.degrees(m(a))], s[-1]/n
+traces = {t[0]: t[1:] for t in q.trace}; joined = {}
+for j in q.joined: n, e = j.split(':'); joined[n] = e if joined.get(n, e) == e else 'both'
+if (traces or joined) and (q.case != 'several' or q.two_d or not set(traces) | set(joined) <= set(f[0] for f in faults)): p.error('--trace and --joined: for the faults of "several"')
+if any(e not in ('left', 'right', 'both') for e in joined.values()): p.error('--joined NAME:left, NAME:right or NAME:both')
 fields = os.path.join(q.out, 'fields'); os.makedirs(fields, exist_ok=True); lines = []
 def put(fault, name, v, shape): np.broadcast_to(np.asarray(v, dtype='<f8'), shape).astype('<f8').tofile(os.path.join(fields, '%s_%s.f64' % (fault, name)))
 f0, v0, Vp = 0.6, 1e-6, 1e-9
@@ -85,19 +97,23 @@ else:
     a0, b0 = a, b
     T = np.interp(z, [0, 50, 500], [283.15, 1488.15, 1623.15]); creepA = 1585*np.exp(-41570/T)*q.mantle_visc**(-3*ramp((z - 33)/5)); band = ramp((z - 13)/3)*ramp((q.weak_bottom + .5 - z)/.5)
     for name, x0, y0, st, length in faults:
-        n1 = count(length); L = n1*dx; x = (np.arange(n1) + .5 - .5*n1)*dx; s = (nz, n1)
-        end = 0 if q.two_d else ramp((np.abs(x) - (.5*L - q.end_taper))/(.5*q.end_taper)); end = np.maximum(end, ramp((.5*q.barrier + 2.5 - np.abs(x))/2.5)) if q.barrier > 0 and not q.two_d else end
+        if name in traces:
+            c, d1 = curve([float(v) for v in traces[name]], dx, q.round); n1 = len(c); put(name, 'trace', c, c.shape)   # cells of dx: the line is stretched by less than half a cell in all
+        else: n1 = count(length)
+        L = n1*dx; x = (np.arange(n1) + .5 - .5*n1)*dx; s = (nz, n1)
+        far = np.abs(x)*(((x > 0) | (joined.get(name) not in ('left', 'both'))) & ((x < 0) | (joined.get(name) not in ('right', 'both'))))   # no taper at a joined end
+        end = 0 if q.two_d else ramp((far - (.5*L - q.end_taper))/(.5*q.end_taper)); end = np.maximum(end, ramp((.5*q.barrier + 2.5 - np.abs(x))/2.5)) if q.barrier > 0 and not q.two_d else end
         a, b = np.broadcast_to(a0 + end*np.maximum(b0 + .015 - a0, 0), s), np.broadcast_to(b0, s)
         psi = f0 - b*np.log(Vp/v0); tau = (friction(a, 50., Vp, psi)**-4. + (3e-17/(1585*np.exp(-41570/T)))**(-4/3.))**-.25   # what the weaker of friction and the unweakened rock carries
         w = np.exp(-((z - 8)/(1.5 if q.two_d else 2.))**2 - (0 if q.two_d else ((x + .25*L)/5)**2)) if q.trigger == name else 0*z
         for n, v in (('a', a), ('b', b), ('Dc', q.Dc), ('sN', 50.), ('tau', tau), ('psi', psi - a*w*np.log(1e-6/Vp)), ('creepA', creepA), ('band', band), ('creep', 0*creepA if q.flow else 20e3*creepA)): put(name, n, v, s)   # creep: rock 20 km wide per fault
         if q.law == 'k5': put(name, 'Cmax', np.interp(z, [0, 11, 12, 500], [5, 5, 0, 0]), s)
-        put(name, 'ze', ze, (nz + 1,)); lines += ['%s_y0 = %.12g' % (name, y0), '%s_strike = %.12g' % (name, st)] + (['%s_x0 = %.12g' % (name, x0)] if x0 else []) + (['%s_nx = %d' % (name, n1)] if n1 != nx else [])
+        put(name, 'ze', ze, (nz + 1,)); lines += ['%s_y0 = %.12g' % (name, y0), '%s_strike = %.12g' % (name, st)] + (['%s_x0 = %.12g' % (name, x0)] if x0 else []) + (['%s_nx = %d' % (name, n1)] if n1 != nx else []) + (['%s_joined = %s' % (name, joined[name])] if name in joined else [])
     lines = (['# one fault; law %s' % q.law, 'faults = A'] if q.single else ['# %d faults; law %s' % (len(faults), q.law), 'faults = ' + ' '.join(f[0] for f in faults)] if q.case == 'several'
               else ['# two faults, strikes %g deg apart, %g km in the middle; law %s' % (q.angle, q.distance, q.law), 'faults = A B']) + lines + ['nx = %d' % nx, 'nz = %d' % nz, 'dx = %.12g' % dx, 'loading = plates', 'plateRate = %g' % Vp, 'plateWidth = 200',
               'exteriorTime = %g' % q.exterior, 'relaxNormal = %g' % q.relax, 'maxTime = %g' % (q.years or 3000), 'bandWidth = 2', 'bandTaper = 0.5', 'bandFactor = 1000']
     if q.flow:
-        g = q.flow_grid or ([1, 40, 1e5, 5] if q.two_d else [16, 32, (max(2*abs(f[1]) + f[4] for f in faults) + 80)/16, 6.25]); zr = np.linspace(0, max(q.flow_rows), 2*int(max(q.flow_rows)) + 1); rows = np.array([v or q.bottom for v in q.flow_rows])
+        g = q.flow_grid or ([1, 40, 1e5, 5] if q.two_d else [16, 32, (max(2*np.abs(np.array(traces[f[0]], float)[::2]).max() if f[0] in traces else 2*abs(f[1]) + f[4] for f in faults) + 80)/16, 6.25]); zr = np.linspace(0, max(q.flow_rows), 2*int(max(q.flow_rows)) + 1); rows = np.array([v or q.bottom for v in q.flow_rows])
         T = np.interp(zr, [0, 50, 500], [283.15, 1488.15, 1623.15]); A0 = 1585*np.exp(-41570/T); ar, br = np.interp(zr, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]), np.interp(zr, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])
         for n, v in (('ze', rows), ('z', zr), ('A', A0*q.mantle_visc**(-3*ramp((zr - 33)/5))), ('tau', (friction(ar, 50., Vp, f0 - br*np.log(Vp/v0))**-4. + (3e-17/A0)**(-4/3.))**-.25)): put('rock', n, v, v.shape)
         lines += ['rock_nx = %d' % g[0], 'rock_ny = %d' % g[1], 'rock_dx = %.12g' % g[2], 'rock_dy = %.12g' % g[3], 'rock_n = 3']

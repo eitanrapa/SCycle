@@ -4,21 +4,23 @@
 #   for three sets of laws and for four faults, 4 the SCEC benchmark BP5-QD against the published results, 5 a run stopped and started again against one that was not,
 #   6 the stress that an earthquake puts on the other fault (planar3d run.in transfer) against the sum over all cells (coulomb), 7 the stress across the plates that a fault at an
 #   angle builds up, with the crust yielding, against its integral over the slip that the run reports, 8 beyond each end a fault goes on after its nearer half,
-#   9 the rock that flows: stresses of its blocks, its steady flow under a fault (test_rock), and the 2D limit with it against the independent program
+#   9 the rock that flows: stresses of its blocks, its steady flow under a fault (test_rock), and the 2D limit with it against the independent program,
+#   10 bent faults and faults that touch: their stress operator against the sum of all pieces (test_surface), and a straight fault given as a trace against the plain one
 set -u
 here=$(cd "$(dirname "$0")" && pwd); work=${1:-$(mktemp -d)}; py=${PYTHON:-$HOME/venvs/scycle/bin/python}; export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1; bad=0
-make -s -C "$here" tests || exit 1; b=$here/bin; mkdir -p "$work"; rm -rf "$work"/{null,fab10,k5,four,flow,bp5,whole,parts,stress,plates,halves}
+make -s -C "$here" tests || exit 1; b=$here/bin; mkdir -p "$work"; rm -rf "$work"/{null,fab10,k5,four,flow,line,plain,bp5,whole,parts,stress,plates,halves}
 gen() { "$py" "$here/make_input.py" "$@" > /dev/null || exit 1; }
 for l in null fab10 k5; do gen two --two-d --dx 0.2 --Dc 0.02 --years 1200 --law $l --out "$work/$l"; done
-gen several --two-d --offsets -30 -10 10 30 --years 1000 --out "$work/four"; gen two --two-d --exterior 1 --years 900 --flow --set rock_patch=0.5 --out "$work/flow"
+gen several --two-d --offsets -30 -10 10 30 --years 1000 --out "$work/four"; gen two --two-d --exterior 1 --years 900 --flow --set rock_patch=0.5 --out "$work/flow"; gen several --offsets 3 --strikes 0 --length 80 --dx 0.8 --Dc 0.03 --years 1 --exterior 1 --set maxSteps=900 --out "$work/plain"; gen several --offsets 3 --trace A -40 3 40 3 --dx 0.8 --Dc 0.03 --years 1 --exterior 1 --set maxSteps=900 --out "$work/line"
 gen bp5 --years 1000 --out "$work/bp5"; gen two --length 40 --dx 0.8 --Dc 0.08 --angle 15 --years 1 --out "$work/stress"; gen two --length 40 --dx 1.6 --Dc 0.16 --years 150 --relax 50 --out "$work/plates" --set A_strike=0 --set B_strike=35 --set seriesEvery=0.05; gen two --single --length 80 --dx 0.8 --Dc 0.08 --barrier 10 --exterior 0.02 --years 4 --out "$work/halves"; gen two --length 40 --dx 0.8 --Dc 0.08 --law k5 --angle 15 --years 60 --out "$work/whole"; gen two --length 40 --dx 0.8 --Dc 0.08 --law k5 --angle 15 --years 60 --out "$work/parts" --set maxSteps=700
 (for l in null fab10 k5 four; do "$b/planar3d" "$work/$l/run.in" > "$work/$l.log"; done; "$b/test_okada" > "$work/okada.log") &
 (for l in null fab10 k5 four; do "$b/test_2d" "$work/$l" > "$work/$l.ref"; done) &
 ("$b/planar3d" "$work/flow/run.in" > "$work/flow.log"; "$b/test_2d" "$work/flow" > "$work/flow.ref") &
+("$b/test_surface" > "$work/surface.log"; "$b/planar3d" "$work/plain/run.in" > "$work/plain.log"; "$b/planar3d" "$work/line/run.in" > "$work/line.log") &
 ("$b/test_rock" > "$work/rock.log"; "$b/planar3d" "$work/bp5/run.in" > "$work/bp5.log"; "$b/planar3d" "$work/plates/run.in" > "$work/plates.log"; "$b/planar3d" "$work/halves/run.in" > "$work/halves.log") &
 ("$b/planar3d" "$work/whole/run.in" > "$work/whole.log"; "$b/planar3d" "$work/parts/run.in" > "$work/parts.log"; sed -i.bak -e 's/^maxSteps.*//' "$work/parts/run.in"; "$b/planar3d" "$work/parts/run.in" >> "$work/parts.log"; "$b/test_elastic" > "$work/elastic.log") &
 wait
-for t in okada elastic rock; do tail -1 "$work/$t.log" | grep -q "all checks passed" && echo "ok      $t" || { echo "FAILED  $t"; bad=1; }; done
+for t in okada elastic rock surface; do tail -1 "$work/$t.log" | grep -q "all checks passed" && echo "ok      $t" || { echo "FAILED  $t"; bad=1; }; done
 "$py" - "$work" "$b" <<'PY' || bad=1
 import csv, sys
 w = sys.argv[1]; bad = 0
@@ -35,6 +37,8 @@ e = rd(w + '/bp5/events.csv'); t = [float(x['onset_yr']) for x in e]; r = [y - x
 say(len(r) > 2 and all(230 < x < 250 for x in r) and 33 < d < 46 and 5 < s < 6, 'BP5-QD: an earthquake every %.1f-%.1f yr (published 230-250), %.0f s (33-43), stress drop %.1f MPa (5.3-5.5)' % (min(r), max(r), d, s))
 f = lambda n: open(w + '/' + n + '/checkpoint.bin', 'rb').read(); say(f('whole') == f('parts'), 'stopped after 700 steps and started again: the final state is %s' % ('bit-identical' if f('whole') == f('parts') else 'DIFFERENT'))
 import subprocess, numpy as np
+a, b = np.fromfile(w + '/plain/checkpoint.bin'), np.fromfile(w + '/line/checkpoint.bin'); N = int(a[2]); q = [abs(a[12 + k*N:12 + (k + 1)*N] - b[12 + k*N:12 + (k + 1)*N]).max() for k in (1, 3)]
+say(a[8] == b[8] and q[0] < 5e-2 and q[1] < 5e-3 and a[12 + 3*N:12 + 4*N].max() > .5, 'a straight fault as a trace, in its first earthquake: stress within %.1e MPa, slip within %.1e of %.1f m' % (q[0], q[1], a[12 + 3*N:12 + 4*N].max()))
 d = w + '/stress'; k = {l.split(' = ')[0]: l.split(' = ')[1].strip() for l in open(d + '/run.in') if ' = ' in l and l[0] != '#'}; nx, nz, dx = int(k['nx']), int(k['nz']), float(k['dx']); ze = np.fromfile(k['fields'] + '/A_ze.f64'); zc = .5*(ze[1:] + ze[:-1]); x = (np.arange(nx) + .5 - .5*nx)*dx
 slip = (3*np.exp(-((x + 4)/9)**2 - (zc[:, None]/8)**2)*(zc[:, None] < 13)).astype('<f4'); slip.tofile(d + '/event_slip.f32')   # a made-up rupture on A
 open(d + '/events.csv', 'w').write('event,fault,onset_yr,duration_s,peakV_m_per_s,x_km,depth_km,moment_Nm,Mw,area_km2,length_km,mean_slip_m,max_slip_m,dtau_MPa,dsig_MPa\n1,A,1,50,1,-4,5,1e19,6.6,1,1,1,1,1,0\n2,B,2,50,1,6,5,1e19,6.6,1,1,1,1,1,0\n')

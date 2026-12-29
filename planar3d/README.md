@@ -1,6 +1,6 @@
 # planar3d
 
-Earthquake cycles on two or more flat faults of any strike and dip, in 3D. SCycle solves the antiplane problem, in which nothing
+Earthquake cycles in 3D on faults of any strike: flat ones of any dip, bent vertical ones, and ones that join or branch. SCycle solves the antiplane problem, in which nothing
 varies along strike and all faults share one strike; this program is for faults at an angle. It takes over SCycle's friction, the
 creep law of its weak roots and its fabric and cohesion laws. The rock around the faults is elastic, or, in coarse blocks, flows by SCycle's creep law
 as well (`--flow`).
@@ -33,7 +33,15 @@ planar3d/bin/planar3d data/planar3d/k5_a15/run.in
 python3 planar3d/make_input.py several --offsets -30 -10 10 30 --strikes 0 5 5 0 --law k5 --exterior 1 --years 4000 --out data/planar3d/four
 ```
 
-The time per step grows about in proportion to the number of faults. A run writes a checkpoint every 5000 steps and when it is stopped with Ctrl-C or SIGTERM;
+The time per step grows about in proportion to the number of faults.
+
+A bent fault is given by points, a junction by the ends that meet there:
+
+```bash
+python3 planar3d/make_input.py several --offsets 0 0 --trace A -60 0 0 0 60 -20 --trace B 2 0.3 50 30 --joined B:left --law k5 --exterior 1 --flow --out data/planar3d/branch
+```
+
+`--round` (10 km) is the length over which a corner turns. Slip on a bend pushes across it, more with every metre, so that the normal stress there grows until the crust yields (`relaxNormal`). A run writes a checkpoint every 5000 steps and when it is stopped with Ctrl-C or SIGTERM;
 starting it again goes on from there, bit for bit. To start afresh, delete `checkpoint.bin`.
 
 | output | content |
@@ -62,6 +70,7 @@ published: the first unclamped the part of the Çardak fault where the second be
 |---|---|
 | `faults`, `nx`, `nz`, `dx` | names; cells along strike and down dip; cell length (km) |
 | `x0`, `y0`, `top`, `strike`, `dip` | middle of the top edge (km); degrees counterclockwise from the plate motion; degrees, down to the right of strike (0, 0, 0, 0, 90) |
+| `<fault>_joined` | `left`, `right` or `both`: another fault takes over at that end (x < 0 along strike: left), so nothing goes on beyond it |
 | `mu`, `nu`, `rho`, `f0`, `v0` | GPa, -, g/cm^3, -, m/s (30, 0.25, 3, 0.6, 1e-6) |
 | `loading` | `plates`: see below; `backslip`: one fault that slides at `plateRate` everywhere outside the rectangle |
 | `plateRate`, `plateWidth`, `exteriorTime` | m/s, km, years (1e-9, 200, 100) |
@@ -74,7 +83,8 @@ published: the first unclamped the part of the Çardak fault where the second be
 | `tolerance`, `maxTime`, `maxSteps`, `seriesEvery`, `eventStart`, `eventEnd`, `threads`, `strideCheckpoint` | (1e-4, years, -, 0.5 yr, 1e-2 and 1e-3 m/s, 1, 5000) |
 
 Fields: `ze` (edges of the rows, km down dip, nz + 1 values), `a`, `b`, `Dc`, `sN`, `tau`, `psi`; optional `creepA` (prefactor of the creep law at
-the cell's temperature), `band` (0 to 1: how much of the weakening applies), `creep` (coefficient of further creep, m/s/MPa^n), `Cmax`, `cohesion`.
+the cell's temperature), `band` (0 to 1: how much of the weakening applies), `creep` (coefficient of further creep, m/s/MPa^n), `Cmax`, `cohesion`; `trace` for a bent fault:
+x, y (km) and strike (degrees) of the middle of each of its nx columns.
 
 ## Rock that flows
 
@@ -101,7 +111,7 @@ Nothing should fix how the faults share the plate motion, since that is the ques
 after its own slip with the time constant `exteriorTime`: beyond each end every depth follows the mean slip at that depth of the nearer half, and
 all below follows the mean of the whole fault. So the ends of a quiet fault stay locked where the fault is locked. With one rate for all depths they are
 driven at the average of locked and creeping parts, which makes a quiet fault break from its ends; with one rate for both sides, the ground beyond one half of a fault
-moves when the other half breaks, and sets it off. What the exteriors do not
+moves when the other half breaks, and sets it off. In a network each fault counts for the stretch of the boundary that it covers. What the exteriors do not
 take up of the plate motion strains the two plates, `plateWidth` across together. A fault that takes all of the motion therefore loads the
 other one no further, as in SCycle's plate. A fault at an angle to the plate motion also moves the plates together or apart. That loads the
 normal stress, holds the fault back and drives one turned the other way. It would grow without limit in elastic rock; `relaxNormal` stands for the crust yielding.
@@ -110,5 +120,6 @@ normal stress, holds the fault back and drives one turned the other way. It woul
 
 - Without `--flow` the rock is elastic: no flow around the roots and no mantle. In SCycle's runs the motion that spreads out in a weak mantle loads the quiet fault;
   here it cannot, which favours one fault keeping all the slip. With `--flow` no fabric or heat in the blocks, and the crust above 21 km is elastic.
-- Flat faults that do not touch; slip along strike only; quasi-dynamic; no heat, no pore pressure.
+- Bent faults are chains of flat vertical strips; a fault that is bent and dips would need triangles. The first cells of a branch should be at least half a cell from the fault it leaves.
+- Slip along strike only; quasi-dynamic; no heat, no pore pressure.
 - The cells must resolve the rupture front: compare a run with one of half the cell size before trusting it.

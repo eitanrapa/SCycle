@@ -140,14 +140,14 @@ class RockLink
   const Fault &_f; const BlockGrid &_g; int _px, _pz; std::vector<int> _ix, _iz; vec _wx, _wz, _area, _volume; std::unique_ptr<HMatrix> _H; fvec _E;   // for each column and row of cells: the first of two patches and its weight
   static void hats(const vec &edge, const vec &c, std::vector<int> &at, vec &w) { const int m = edge.size() - 1; vec mid(m); for (int k = 0; k < m; k++) mid[k] = .5*(edge[k] + edge[k+1]); at.resize(c.size()); w.resize(c.size());
     for (size_t i = 0; i < c.size(); i++) { int k = 0; while (k + 2 < m && c[i] > mid[k+1]) k++; if (m == 1) { at[i] = 0; w[i] = 1; continue; } at[i] = k; w[i] = (mid[k+1] - c[i])/(mid[k+1] - mid[k]); } }
-  // stress[a][kind] (MPa) at P from unit slip (m) or opening on a rectangle of the fault; not closer to its plane than near (km)
-  static void source(const Elasticity &el, const Fault &f, const double P[3], double s1, double s2, double d1, double d2, double near, double k[6][3]) {
-    double X = P[0] - f.x0, Y = P[1] - f.y0, x = X*f.t[0] + Y*f.t[1], y = -X*f.t[1] + Y*f.t[0], z = P[2]; const double q = y*f.sd - (z + f.top)*f.cd; if (fabs(q) < near) { const double g = (q < 0 ? -near : near) - q; y += g*f.sd; z = std::min(0., z - g*f.cd); }
-    double u[3][12], t[6]; okadaRectangle3(el.alpha(), f.sd, f.cd, f.top, s1, s2, d1, d2, x, y, z, u); const double c = f.t[0], s = f.t[1];
+  // stress[a][kind] (MPa) at P from unit slip (m) or opening on a rectangle of the fault, s1..s2 from the point o of its trace; not closer to its plane than near (km)
+  static void source(const Elasticity &el, const Fault &f, const Frame &o, const double P[3], double s1, double s2, double d1, double d2, double near, double k[6][3]) {
+    double X = P[0] - o.x, Y = P[1] - o.y, x = X*o.t[0] + Y*o.t[1], y = -X*o.t[1] + Y*o.t[0], z = P[2]; const double q = y*f.sd - (z + f.top)*f.cd; if (fabs(q) < near) { const double g = (q < 0 ? -near : near) - q; y += g*f.sd; z = std::min(0., z - g*f.cd); }
+    double u[3][12], t[6]; okadaRectangle3(el.alpha(), f.sd, f.cd, f.top, s1, s2, d1, d2, x, y, z, u); const double c = o.t[0], s = o.t[1];
     for (int b = 0; b < 3; b++) { stressOf(u[b], el.lambda(), el.mu, t); k[0][b] = c*c*t[0] - 2*c*s*t[3] + s*s*t[1]; k[1][b] = s*s*t[0] + 2*c*s*t[3] + c*c*t[1]; k[2][b] = t[2]; k[3][b] = c*s*(t[0] - t[1]) + (c*c - s*s)*t[3]; k[4][b] = c*t[4] - s*t[5]; k[5][b] = s*t[4] + c*t[5]; } }   // from the fault's axes to x and y
-  static void mean(const Elasticity &el, const Fault &f, const BlockGrid &g, int b, double s1, double s2, double d1, double d2, double near, int points, double k[6][3]) {   // over a block, points along each side
+  static void mean(const Elasticity &el, const Fault &f, const Frame &o, const BlockGrid &g, int b, double s1, double s2, double d1, double d2, double near, int points, double k[6][3]) {   // over a block, points along each side
     const int j = b % g.ny, i = b/g.ny % g.nx, r = b/g.ny/g.nx; const Gauss &X = gauss(g.dx < 1e3 ? points : 2), &Y = gauss(points), &Z = gauss(points); double t[6][3]; for (int a = 0; a < 6; a++) for (int c = 0; c < 3; c++) k[a][c] = 0;
-    for (size_t u = 0; u < X.x.size(); u++) for (size_t v = 0; v < Y.x.size(); v++) for (size_t w = 0; w < Z.x.size(); w++) { const double P[3] = {g.x(i) + X.x[u]*g.dx, g.y(j) + Y.x[v]*g.dy, -(g.mid(r) + Z.x[w]*g.h(r))}, q = X.w[u]*Y.w[v]*Z.w[w]; source(el, f, P, s1, s2, d1, d2, near, t); for (int a = 0; a < 6; a++) for (int c = 0; c < 3; c++) k[a][c] += q*t[a][c]; } }
+    for (size_t u = 0; u < X.x.size(); u++) for (size_t v = 0; v < Y.x.size(); v++) for (size_t w = 0; w < Z.x.size(); w++) { const double P[3] = {g.x(i) + X.x[u]*g.dx, g.y(j) + Y.x[v]*g.dy, -(g.mid(r) + Z.x[w]*g.h(r))}, q = X.w[u]*Y.w[v]*Z.w[w]; source(el, f, o, P, s1, s2, d1, d2, near, t); for (int a = 0; a < 6; a++) for (int c = 0; c < 3; c++) k[a][c] += q*t[a][c]; } }
 
 public:
   std::vector<double> pattern;                             // the plastic strain of the blocks in the steady flow under this fault, per m of its slip: [component][block]
@@ -159,9 +159,10 @@ public:
     for (int r = 0; r < g.nz; r++) _volume.push_back(g.volume(r)); const int np = _px*_pz; _area.resize(np); Cloud B, S; const double near = .1*patch;
     for (int b = 0; b < g.n(); b++) { const int j = b % g.ny, i = b/g.ny % g.nx, r = b/g.ny/g.nx; B.add(g.x(i), g.y(j), -g.mid(r), .5*sqrt(g.dx*g.dx + g.dy*g.dy + g.h(r)*g.h(r))); }
     for (int r = 0; r < _pz; r++) for (int i = 0; i < _px; i++) { double P[3]; f.point(.5*(ex[i] + ex[i+1]), .5*(ez[r] + ez[r+1]), P); S.add(P[0], P[1], P[2], .5*hypot(ex[i+1] - ex[i], ez[r+1] - ez[r])); _area[r*_px + i] = (ex[i+1] - ex[i])*(ez[r+1] - ez[r]); }
-    // per unit of potency (m km^2)
-    _H.reset(new HMatrix(B, S, 6, 3, [&](int b, int c, double *k) { const int i = c % _px, r = c/_px; double d2 = 0; for (int q = 0; q < 3; q++) d2 += pow(B.p[3*b + q] - S.p[3*c + q], 2); mean(el, f, g, b, ex[i], ex[i+1], ez[r], ez[r+1], near, sqrt(d2) < B.r[b] + S.r[c] ? 6 : sqrt(d2) < 2*(B.r[b] + S.r[c]) ? 3 : 2, (double (*)[3])k); for (int q = 0; q < 18; q++) k[q] /= _area[c]; }, tol, eta, leaf));
-    if (ends) { _E.resize((size_t)6*g.n()*2*f.nz); parfor(2*f.nz, [&](int p, int e) { double k[6][3]; for (int c = p; c < e; c++) for (int b = 0; b < g.n(); b++) { const int r = c % f.nz; mean(el, f, g, b, c < f.nz ? -ENDLESS : .5*L, c < f.nz ? -.5*L : ENDLESS, f.ze[r], f.ze[r+1], near, 2, k); for (int a = 0; a < 6; a++) _E[((size_t)c*6 + a)*g.n() + b] = (float)k[a][0]; } }); } }
+    // each patch has the direction of the middle of its stretch; per unit of potency (m km^2)
+    std::vector<Frame> mid(_px); for (int i = 0; i < _px; i++) { const double s = .5*(ex[i] + ex[i+1]); double P[3]; const int c = std::max(0, std::min(f.nx - 1, (int)std::floor(s/f.dx + .5*f.nx))); f.point(s, 0, P); mid[i] = f.col[c]; mid[i].x = P[0]; mid[i].y = P[1]; }
+    _H.reset(new HMatrix(B, S, 6, 3, [&](int b, int c, double *k) { const int i = c % _px, r = c/_px; double d2 = 0; for (int q = 0; q < 3; q++) d2 += pow(B.p[3*b + q] - S.p[3*c + q], 2); mean(el, f, mid[i], g, b, -.5*(ex[i+1] - ex[i]), .5*(ex[i+1] - ex[i]), ez[r], ez[r+1], near, sqrt(d2) < B.r[b] + S.r[c] ? 6 : sqrt(d2) < 2*(B.r[b] + S.r[c]) ? 3 : 2, (double (*)[3])k); for (int q = 0; q < 18; q++) k[q] /= _area[c]; }, tol, eta, leaf));
+    if (ends) { _E.resize((size_t)6*g.n()*2*f.nz); parfor(2*f.nz, [&](int p, int e) { double k[6][3]; for (int c = p; c < e; c++) for (int b = 0; b < g.n(); b++) { const int r = c % f.nz; if (f.joined[c >= f.nz]) continue; mean(el, f, c < f.nz ? f.col.front() : f.col.back(), g, b, c < f.nz ? -ENDLESS : .5*f.dx, c < f.nz ? -.5*f.dx : ENDLESS, f.ze[r], f.ze[r+1], near, 2, k); for (int a = 0; a < 6; a++) _E[((size_t)c*6 + a)*g.n() + b] = (float)k[a][0]; } }); } }
   double megabytes() const { return _H->megabytes() + 4e-6*_E.size(); }
   int patches() const { return _px*_pz; }
 
@@ -176,11 +177,14 @@ public:
     double *out[3] = {tau, up, sig}; for (int k = 0; k < 3; k++) { if (!out[k]) continue; const double *v = &q[(size_t)k*np], s = k == 2 ? -1 : 1; for (int r = 0; r < _f.nz; r++) for (int c = 0; c < (_pz > 1 ? 2 : 1); c++) { const double w = s*(c ? 1 - _wz[r] : _wz[r]); if (w == 0) continue; const double *row = v + (size_t)(_iz[r] + c)*_px; double *o = out[k] + (size_t)r*_f.nx;
           if (_px == 1) for (int i = 0; i < _f.nx; i++) o[i] += w*row[0]; else for (int i = 0; i < _f.nx; i++) o[i] += w*(_wx[i]*row[_ix[i]] + (1 - _wx[i])*row[_ix[i] + 1]); } } }
 
-  // the steady flow at the blocks: means over 4 x 12 x 4 points. v is the velocity along strike of the side to the left of strike, so the strain rates are n t and t z
+  // the steady flow at the blocks: means over 4 x 12 x 4 points. v is the velocity along strike of the side to the left of strike, so the strain rates are n t and t z. For a bent fault: by the
+  // distance from the nearest point of its trace, which goes on straight beyond an open end; what lies beyond a joined end belongs to the other fault
   void setPattern(const SteadyFlow &s) {
-    const int nb = _g.n(); pattern.assign((size_t)6*nb, 0.); const double c = _f.t[0], w = _f.t[1]; for (int b = 0; b < nb; b++) { const int j = b % _g.ny, i = b/_g.ny % _g.nx, r = b/_g.ny/_g.nx; double n = 0, v = 0; const int m = _g.nx > 1 ? 4 : 1;
-      for (int p = 0; p < m; p++) for (int q = 0; q < 12; q++) for (int k = 0; k < 4; k++) { const double x = _g.x(i) + ((p + .5)/m - .5)*_g.dx - _f.x0, y = _g.y(j) + ((q + .5)/12 - .5)*_g.dy - _f.y0, z = _g.ze[r] + (k + .5)/4*_g.h(r), d = -x*w + y*c; double gd, gz; s.rates(fabs(d), z, gd, gz); n += gd; v += d < 0 ? -gz : gz; }
-      n *= 1e-3/(48*m); v *= -1e-3/(48*m);                 // per m; z up
-      pattern[b] = -c*w*n; pattern[(size_t)nb + b] = c*w*n; pattern[(size_t)3*nb + b] = (c*c - w*w)*n; pattern[(size_t)4*nb + b] = c*v; pattern[(size_t)5*nb + b] = w*v; } }   // u = t v(n.x, z)
+    const int nb = _g.n(), m = _g.nx > 1 ? 4 : 1; pattern.assign((size_t)6*nb, 0.); for (int b = 0; b < nb; b++) { const int j = b % _g.ny, i = b/_g.ny % _g.nx, r = b/_g.ny/_g.nx; double e[6] = {};
+      for (int p = 0; p < m; p++) for (int q = 0; q < 12; q++) { const double x = _g.x(i) + ((p + .5)/m - .5)*_g.dx, y = _g.y(j) + ((q + .5)/12 - .5)*_g.dy; const Frame *o = &_f.col[0]; double d, at = 0;
+        if (_f.curved || _f.joined[0] || _f.joined[1]) { double best = 1e99; for (const Frame &c : _f.col) { const double g = pow(x - c.x, 2) + pow(y - c.y, 2); if (g < best) { best = g; o = &c; } } at = (x - o->x)*o->t[0] + (y - o->y)*o->t[1]; if ((o == &_f.col.front() && _f.joined[0] && at < -.5*_f.dx) || (o == &_f.col.back() && _f.joined[1] && at > .5*_f.dx)) continue; }
+        d = -(x - o->x)*o->t[1] + (y - o->y)*o->t[0]; double n = 0, v = 0; for (int k = 0; k < 4; k++) { double gd, gz; s.rates(fabs(d), _g.ze[r] + (k + .5)/4*_g.h(r), gd, gz); n += gd; v += d < 0 ? -gz : gz; }
+        n *= 1e-3/(48*m); v *= -1e-3/(48*m); const double c = o->t[0], w = o->t[1]; e[0] -= c*w*n; e[1] += c*w*n; e[3] += (c*c - w*w)*n; e[4] += c*v; e[5] += w*v; }   // u = t v(n.x, z), per m; z up
+      for (int a = 0; a < 6; a++) pattern[(size_t)a*nb + b] = e[a]; } }
 };
 #endif

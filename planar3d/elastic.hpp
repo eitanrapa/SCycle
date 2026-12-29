@@ -93,6 +93,8 @@ public:
 static const double ENDLESS = 5e4;                        // km from the middle of a fault: where a row that stands for one without end stops
 struct Elasticity { double mu, nu; double lambda() const { return 2*mu*nu/(1 - 2*nu); } double alpha() const { return (lambda() + mu)/(lambda() + 2*mu); } };
 
+struct Frame { double x, y, t[2], n[3]; };                 // a point of the top edge (km), the strike and the normal there
+
 struct Fault
 {
   std::string name;
@@ -101,15 +103,23 @@ struct Fault
   double dx = 0;
   vec    ze, zc;                                          // down-dip distance (km) of the rows' edges (nz + 1) and centres
   double t[3], n[3], sd, cd;
+  std::vector<Frame> col;                                 // the middle of every column of cells; a curved fault is a chain of flat strips, one per column
+  bool   curved = false, joined[2] = {false, false};      // whether another fault takes over at the left (x < 0 along strike), at the right end
+  bool   plane() const { return !curved && !joined[0] && !joined[1]; }   // goes on straight on both sides: then slip at one rate on all of its endless plane causes no stress
 
-  void setup() {
+  // trace: nx times x, y (km), strike (degrees), for a curved fault
+  void setup(const vec *trace = NULL) {
     const double s = strike*M_PI/180; sd = sin(dip*M_PI/180); cd = cos(dip*M_PI/180); if (std::fabs(cd) < 1e-9) { cd = 0; sd = 1; }
     t[0] = cos(s); t[1] = sin(s); t[2] = 0; n[0] = -sin(s)*sd; n[1] = cos(s)*sd; n[2] = -cd;
     zc.resize(nz); for (int k = 0; k < nz; k++) zc[k] = 0.5*(ze[k] + ze[k+1]);
+    curved = trace != NULL; col.resize(nx); for (int i = 0; i < nx; i++) { Frame &c = col[i]; if (!trace) { c = {x0 + xs(i)*t[0], y0 + xs(i)*t[1], {t[0], t[1]}, {n[0], n[1], n[2]}}; continue; }
+      const double a = (*trace)[3*i + 2]*M_PI/180; c = {(*trace)[3*i], (*trace)[3*i + 1], {cos(a), sin(a)}, {-sin(a)*sd, cos(a)*sd, -cd}}; }
   }
   int    cells() const { return nx*nz; }
   double xs(int i) const { return (i + 0.5 - 0.5*nx)*dx; }                // along strike, 0 in the middle
-  void   point(double s, double d, double P[3]) const { P[0] = x0 + s*t[0] + d*cd*t[1]; P[1] = y0 + s*t[1] - d*cd*t[0]; P[2] = -(top + d*sd); }
+  void   point(double s, double d, double P[3]) const {
+    if (curved) { const int i = std::max(0, std::min(nx - 1, (int)std::floor(s/dx + .5*nx))); const Frame &c = col[i]; const double u = s - xs(i); P[0] = c.x + u*c.t[0] + d*cd*c.t[1]; P[1] = c.y + u*c.t[1] - d*cd*c.t[0]; P[2] = -(top + d*sd); return; }
+    P[0] = x0 + s*t[0] + d*cd*t[1]; P[1] = y0 + s*t[1] - d*cd*t[0]; P[2] = -(top + d*sd); }
 };
 
 // shear traction and normal stress on fault r at P from unit slip on the rectangle s1..s2 x d1..d2 of fault f
@@ -120,6 +130,14 @@ inline void traction(const Elasticity &el, const Fault &r, const double P[3], co
   const double a[3] = {r.t[0]*f.t[0] + r.t[1]*f.t[1], -r.t[0]*f.t[1] + r.t[1]*f.t[0], 0}, n[3] = {r.n[0]*f.t[0] + r.n[1]*f.t[1], -r.n[0]*f.t[1] + r.n[1]*f.t[0], r.n[2]};
   const double v[3] = {s[0]*n[0] + s[3]*n[1] + s[4]*n[2], s[3]*n[0] + s[1]*n[1] + s[5]*n[2], s[4]*n[0] + s[5]*n[1] + s[2]*n[2]};
   tau = a[0]*v[0] + a[1]*v[1]; sig = -(n[0]*v[0] + n[1]*v[1] + n[2]*v[2]);
+}
+
+// shear traction along r's strike and normal stress at P on a plane with r's strike and normal, from unit slip on s1..s2 x d1..d2 of the strip c of a fault (s from the strip's middle)
+inline void stripTraction(const Elasticity &el, const Frame &r, const double P[3], const Frame &c, double sd, double cd, double top, double s1, double s2, double d1, double d2, double &tau, double &sig)
+{
+  const double dx = P[0] - c.x, dy = P[1] - c.y; double u[12], s[6]; okadaRectangle(el.alpha(), sd, cd, top, s1, s2, d1, d2, dx*c.t[0] + dy*c.t[1], -dx*c.t[1] + dy*c.t[0], P[2], u); stressOf(u, el.lambda(), el.mu, s);
+  const double a[2] = {r.t[0]*c.t[0] + r.t[1]*c.t[1], -r.t[0]*c.t[1] + r.t[1]*c.t[0]}, n[3] = {r.n[0]*c.t[0] + r.n[1]*c.t[1], -r.n[0]*c.t[1] + r.n[1]*c.t[0], r.n[2]};
+  const double v[3] = {s[0]*n[0] + s[3]*n[1] + s[4]*n[2], s[3]*n[0] + s[1]*n[1] + s[5]*n[2], s[4]*n[0] + s[5]*n[1] + s[2]*n[2]}; tau = a[0]*v[0] + a[1]*v[1]; sig = -(n[0]*v[0] + n[1]*v[1] + n[2]*v[2]);
 }
 
 class SelfOperator
@@ -223,6 +241,7 @@ struct Interp
  */
 class CrossOperator
 {
+  int column(double s, const Fault &f) const { return std::max(0, std::min(f.nx - 1, (int)std::lround(s/f.dx + .5*f.nx - .5))); }   // of a node
   static double far(const double *a, const double *b) { return sqrt(pow(a[0]-b[0], 2) + pow(a[1]-b[1], 2) + pow(a[2]-b[2], 2)); }
   struct Side {                                            // nodes of one fault
     vec x, z; std::vector<int> row; Interp ix, iz;
@@ -262,8 +281,9 @@ public:
     std::vector<int> order(_b.size()); for (size_t k = 0; k < order.size(); k++) order[k] = k; std::sort(order.begin(), order.end(), [&](int p, int q) { return rms[p] < rms[q]; });
     double typical = 0, sum = 0; for (int k : order) { sum += (double)_b[k].r.n()*_b[k].s.n(); typical = rms[k]; if (sum > count/2) break; }
     parfor(nThreads(), [&](int p, int q) { for (int w = p; w < q; w++) for (size_t k = w; k < _b.size(); k += nThreads()) compress(el, _b[k], tol*std::max(typical, rms[k])); });
-    const int px = _R.x.size(), pz = _R.z.size(), nz = f.nz; const double end = .5*f.nx*f.dx; _L.resize((size_t)2*pz*px*2*nz);
-    parfor(2*nz, [&](int p, int q) { for (int k = p; k < q; k++) for (int j = 0; j < pz; j++) for (int i = 0; i < px; i++) { double P[3], t, s; _r.point(_R.x[i], _R.z[j], P); traction(el, _r, P, _f, k < nz ? -ENDLESS : end, k < nz ? -end : ENDLESS, _f.ze[k % nz], _f.ze[k % nz + 1], t, s);
+    const int px = _R.x.size(), pz = _R.z.size(), nz = f.nz; const double end = .5*f.nx*f.dx; if (!f.plane()) return; _L.resize((size_t)2*pz*px*2*nz);   // otherwise SurfaceOperator has the rows beyond the ends
+    parfor(2*nz, [&](int p, int q) { for (int k = p; k < q; k++) for (int j = 0; j < pz; j++) for (int i = 0; i < px; i++) { double P[3], t, s; _r.point(_R.x[i], _R.z[j], P); if (_r.curved) { const double h = .5*_f.dx; stripTraction(el, _r.col[column(_R.x[i], _r)], P, k < nz ? _f.col.front() : _f.col.back(), _f.sd, _f.cd, _f.top, k < nz ? -ENDLESS : h, k < nz ? -h : ENDLESS, _f.ze[k % nz], _f.ze[k % nz + 1], t, s); }
+          else traction(el, _r, P, _f, k < nz ? -ENDLESS : end, k < nz ? -end : ENDLESS, _f.ze[k % nz], _f.ze[k % nz + 1], t, s);
           float *at = &_L[(size_t)2*pz*px*k + (size_t)j*px + i]; at[0] = (float)t; at[(size_t)pz*px] = (float)s; } });
   }
   int rank() const { int s = 0; for (auto &b : _b) s = std::max(s, b.rank); return s; }
@@ -291,7 +311,8 @@ private:
   // stress at node i of the receiving patch from slip at node j of the other, per km of down-dip size: shear and normal
   void entry(const Elasticity &el, const Block &b, int i, int j, double &t, double &s) const {
     const int nr = b.r.x1 - b.r.x0, ns = b.s.x1 - b.s.x0; double P[3]; _r.point(_R.x[b.r.x0 + i % nr], _R.z[b.r.z0 + i/nr], P); const double x = _S.x[b.s.x0 + j % ns]; const int k = _S.row[b.s.z0 + j/ns];
-    traction(el, _r, P, _f, x - .5*_f.dx, x + .5*_f.dx, _f.ze[k], _f.ze[k+1], t, s); const double H = _f.ze[k+1] - _f.ze[k]; t /= H; s /= H; }
+    if (_r.curved || _f.curved) stripTraction(el, _r.col[column(_R.x[b.r.x0 + i % nr], _r)], P, _f.col[column(x, _f)], _f.sd, _f.cd, _f.top, -.5*_f.dx, .5*_f.dx, _f.ze[k], _f.ze[k+1], t, s);
+    else traction(el, _r, P, _f, x - .5*_f.dx, x + .5*_f.dx, _f.ze[k], _f.ze[k+1], t, s); const double H = _f.ze[k+1] - _f.ze[k]; t /= H; s /= H; }
 
   // adaptive cross approximation with partial pivoting; rows: shear at the nodes, then normal stress; stops when the terms and some rows picked at random are below the error allowed
   void compress(const Elasticity &el, Block &b, double allowed) const {

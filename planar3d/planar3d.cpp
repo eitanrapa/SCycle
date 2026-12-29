@@ -29,6 +29,7 @@
 #include <sstream>
 #include <sys/stat.h>
 #include "rock.hpp"
+#include "surface.hpp"
 static const double YEAR = 3.15576e7;
 static volatile sig_atomic_t stopSignal = 0;
 static void onSignal(int s) { stopSignal = s; }
@@ -73,6 +74,15 @@ struct Model
   Elasticity el; std::vector<Fault> f; std::vector<std::shared_ptr<SelfOperator>> self; std::vector<std::shared_ptr<EndsOperator>> ends;
   bool byDepth = true, bySide = true; std::vector<int> firstRow; vec ve; int nRows = 0;   // first row of a fault among all; rate of the exterior beyond the left end (x < 0) at each row, beyond the right end at each row, below each fault
  std::vector<std::unique_ptr<CrossOperator>> cross; std::vector<int> pairR, pairF;
+  // bent faults, joined ones and ones that touch (surface.hpp): the operator of a fault on itself, and of each pair, where the one for planes does not do; else NULL
+  std::vector<std::unique_ptr<SurfaceOperator>> bent, bentPair; bool anyBent = false; vec W; struct Local { double t[2], n[2]; }; std::vector<Local> loc;   // loc: strike and normal at each cell
+  std::vector<std::array<double, 2>> reach;               // strike of a fault, a mean over the stretch of the plate boundary that all faults cover; how it moves the plates past each other and apart
+  // stress on the other fault of pair c from the slip of its fault alone
+  void onOther(size_t c, const double *slip, double *t, double *s) const { if (bentPair[c]) bentPair[c]->apply(slip, 0, NULL, t, s); else cross[c]->apply(slip, t, s); }
+  void survey() {
+    loc.resize(N); reach.resize(f.size()); double lo = 1e99, hi = -1e99; for (const Fault &g : f) { for (int i = 0; i < g.cells(); i++) { const Frame &c = g.col[i % g.nx]; loc[g.first + i] = g.curved ? Local{{c.t[0], c.t[1]}, {c.n[0], c.n[1]}} : Local{{g.t[0], g.t[1]}, {g.n[0], g.n[1]}}; } for (int e = 0; e < 2; e++) { const Frame &c = e ? g.col.back() : g.col.front(); const double x = c.x + (e ? .5 : -.5)*g.dx*c.t[0]; lo = std::min(lo, x); hi = std::max(hi, x); } }
+    for (size_t k = 0; k < f.size(); k++) { const Fault &g = f[k]; if (g.plane()) { reach[k] = {{g.t[0], g.t[1]}}; continue; } double a = 0, b = 0; for (const Frame &c : g.col) { const double w = fabs(g.dx*c.t[0])/(hi - lo); a += w*c.t[0]; b += w*c.t[1]; }
+      for (int e = 0; e < 2; e++) if (!g.joined[e]) { const Frame &c = e ? g.col.back() : g.col.front(); const double x = c.x + (e ? .5 : -.5)*g.dx*c.t[0], w = std::max(0., e == (c.t[0] > 0) ? hi - x : x - lo)/(hi - lo); a += w*c.t[0]; b += w*c.t[1]; } reach[k] = {{a, b}}; } }
   int N = 0, nBand = 0, nRoot = 0; double eta, f0, v0, plate, width, extTime, relax, creepN, beta = 0, gammaF = 1, tauC = 1, healT = 1, healD = 1; bool plates, fabric = false, cohesive = false, creeps = false;
   vec a, b, Dc, sig0, G, Cmax, area, total;                // per cell; area/total: weight in the fault's mean
   std::vector<int> owner, root, rootOf;                    // fault of a cell; index among the root cells (-1: none), and back
@@ -125,7 +135,8 @@ struct Model
           double left = sum(0, nx/2), right = sum(half, nx); const double middle = sum(nx/2, half), m = left + middle + right; all += area[o]*m; left = bySide ? (left + middle)/half : m/nx; right = bySide ? (right + middle)/half : m/nx;   // a cell in the middle counts on both sides
           ve[e] = rate(left, e); ve[nRows + e] = rate(right, nRows + e); }
         ve[b] = rate(all/total[k], b); if (!byDepth) for (int r = 0; r < nz; r++) ve[firstRow[k] + r] = ve[nRows + firstRow[k] + r] = ve[b];
-        along += ve[b]*f[k].t[0]; across += ve[b]*f[k].t[1]; }
+        for (int e = 0; e < 2; e++) if (f[k].joined[e]) for (int r = 0; r < nz; r++) ve[e*nRows + firstRow[k] + r] = ve[b];   // nothing goes on there
+        along += ve[b]*reach[k][0]; across += ve[b]*reach[k][1]; }
       std::copy(ve.begin(), ve.end(), &d[oExt]);
       if (nRock) { flowRates(&y[oRock]); const int row = nRock/grid.nz; const double all = row*grid.dx*grid.dy*grid.ze[grid.nz], Ly = grid.ny*grid.dy*1e3; for (int k = 0; k < nf; k++) { const double *q = link[k]->pattern.data(), v = ve[below + k]; for (int i = 0; i < 6*nRock; i++) flow[i] -= v*q[i]; }
         for (int i = 0; i < nRock; i++) { const double w = grid.volume(i/row)/all*Ly; along += w*flow[3*nRock + i]; across += w*flow[nRock + i]; } }   // what the rock takes up besides, a mean from the surface to the bottom of the blocks
@@ -134,17 +145,18 @@ struct Model
 
     d[oP] = Pyy;
     // The whole plane of a fault sliding at the rate below it: no stress. To that add what the cells, and the rows beyond the ends, slide faster.
-    parfor(N, [&](int p, int q) { for (int i = p; i < q; i++) { U[i] = V[i] + Vc[i] - ve[below + owner[i]]; T[i] = S[i] = 0; } });
+    parfor(N, [&](int p, int q) { for (int i = p; i < q; i++) { U[i] = V[i] + Vc[i] - ve[below + owner[i]]; T[i] = S[i] = 0; } }); if (anyBent) { W.resize(N); for (int i = 0; i < N; i++) W[i] = V[i] + Vc[i]; }   // no such plane for a bent or joined fault: all of its slip
     const bool rows = plates && byDepth; std::vector<vec> R(nf); if (rows) for (int k = 0; k < nf; k++) for (int side = 0; side < 2; side++) for (int r = 0; r < f[k].nz; r++) R[k].push_back(ve[side*nRows + firstRow[k] + r] - ve[below + k]);
-    for (int k = 0; k < nf; k++) { double *t = &T[f[k].first], *s = &S[f[k].first]; self[k]->apply(&U[f[k].first], t, s); if (rows) ends[k]->apply(R[k].data(), t, s); }
-    for (size_t c = 0; c < cross.size(); c++) cross[c]->apply(&U[f[pairF[c]].first], &T[f[pairR[c]].first], &S[f[pairR[c]].first], rows ? R[pairF[c]].data() : NULL);
+    std::vector<vec> Q; if (anyBent && rows) for (int k = 0; k < nf; k++) { Q.push_back(R[k]); for (double &x : Q.back()) x += ve[below + k]; }
+    for (int k = 0; k < nf; k++) { double *t = &T[f[k].first], *s = &S[f[k].first]; if (bent[k]) { bent[k]->apply(&W[f[k].first], ve[below + k], rows ? Q[k].data() : NULL, t, s); continue; } self[k]->apply(&U[f[k].first], t, s); if (rows) ends[k]->apply(R[k].data(), t, s); }
+    for (size_t c = 0; c < cross.size(); c++) if (bentPair[c]) bentPair[c]->apply(&W[f[pairF[c]].first], ve[below + pairF[c]], rows ? Q[pairF[c]].data() : NULL, &T[f[pairR[c]].first], &S[f[pairR[c]].first]); else cross[c]->apply(&U[f[pairF[c]].first], &T[f[pairR[c]].first], &S[f[pairR[c]].first], rows ? R[pairF[c]].data() : NULL);
     if (nRock) { double *b = &d[oRock]; std::fill(b, b + 6*nRock, 0.); for (int i = 0; i < nRock; i++) { b[i] = el.nu*Pyy; b[nRock + i] = Pyy; b[3*nRock + i] = Sxy; } blocks->apply(flow.data(), b);
       for (int k = 0; k < nf; k++) { link[k]->toRock(&U[f[k].first], NULL, rows ? R[k].data() : NULL, b); link[k]->toFault(flow.data(), &T[f[k].first], NULL, &S[f[k].first]); } }
     average(T.data()); average(S.data());
 
     parfor(N, [&](int p, int q) { double e[256];
       for (int i0 = p; i0 < q; i0 += 256) { const int n = std::min(256, q - i0); for (int k = 0; k < n; k++) e[k] = (f0 - psi[i0+k])/b[i0+k]; vexp(e, n);
-        for (int k = 0; k < n; k++) { const int i = i0 + k; const Fault &g = f[owner[i]];
+        for (int k = 0; k < n; k++) { const int i = i0 + k; const Local &g = loc[i];
           const double lt = g.t[0]*(Pyy*el.nu*g.n[0] + Sxy*g.n[1]) + g.t[1]*(Sxy*g.n[0] + Pyy*g.n[1]), ln = -(g.n[0]*(Syy*el.nu*g.n[0] + Sxy*g.n[1]) + g.n[1]*(Sxy*g.n[0] + Syy*g.n[1]));
           const double dp = b[i]*v0/Dc[i]*(e[k] - fabs(V[i])/v0), ds = S[i] + ln - (relax > 0 ? (sig[i] - sig0[i])/relax : 0); double x = tau[i], dC = 0;
           if (cohesive) { const double C = y[oC + i]; dC = (Cmax[i] - C)/healT - C*fabs(V[i])/healD; d[oC + i] = dC; x = x > C ? x - C : x < -C ? x + C : 0; }
@@ -162,7 +174,7 @@ static int transfer(const Model &m, const std::string &out, double friction)
   FILE *fs = fopen((out + "/event_slip.f32").c_str(), "rb"), *fo = fopen((out + "/transfer.csv").c_str(), "w"), *ff = fopen((out + "/transfer.f32").c_str(), "wb"); if (!fs || !fo || !ff) die("cannot read event_slip.f32 or write transfer.csv in " + out);
   fprintf(fo, "event,fault,onset_yr,on,shear_MPa,normal_MPa,coulomb_MPa,coulomb_min_MPa,coulomb_max_MPa,closer_fraction,next_onset_yr,next_x_km,next_depth_km,next_shear_MPa,next_normal_MPa,next_coulomb_MPa\n"); std::vector<double> sum(nf*nf, 0.), up(nf*nf, 0.); std::vector<int> count(nf*nf, 0);
   for (size_t e = 0; e < q.size(); e++) { const int k = q[e].k, n = m.f[k].cells(); std::vector<float> raw(n); if (fread(raw.data(), 4, n, fs) != (size_t)n) die("event_slip.f32 is shorter than events.csv"); const vec s(raw.begin(), raw.end());
-    for (size_t c = 0; c < m.cross.size(); c++) if (m.pairF[c] == k) { const int r = m.pairR[c]; const Fault &g = m.f[r]; vec T(g.cells(), 0.), S(g.cells(), 0.); m.cross[c]->apply(s.data(), T.data(), S.data()); double A = 0, t = 0, o = 0, lo = 1e30, hi = -1e30, closer = 0;
+    for (size_t c = 0; c < m.cross.size(); c++) if (m.pairF[c] == k) { const int r = m.pairR[c]; const Fault &g = m.f[r]; vec T(g.cells(), 0.), S(g.cells(), 0.); m.onOther(c, s.data(), T.data(), S.data()); double A = 0, t = 0, o = 0, lo = 1e30, hi = -1e30, closer = 0;
         for (int i = 0; i < g.cells(); i++) if (m.a[g.first + i] < m.b[g.first + i]) { const double a = m.area[g.first + i], C = T[i] - friction*S[i]; A += a; t += a*T[i]; o += a*S[i]; lo = std::min(lo, C); hi = std::max(hi, C); if (C > 0) closer += a; }
         if (A == 0) A = 1;
         size_t j = e + 1; while (j < q.size() && q[j].k != r) j++;
@@ -191,7 +203,8 @@ int main(int argc, char **argv)
   std::istringstream names(in.text("faults")); std::string name;
   while (names >> name) { Fault g; g.name = name; auto key = [&](const char *k, double def) { return in.num(name + "_" + k, in.num(k, def)); };
     g.x0 = key("x0", 0); g.y0 = key("y0", 0); g.top = key("top", 0); g.strike = key("strike", 0); g.dip = key("dip", 90); g.nx = (int)key("nx", 0); g.nz = (int)key("nz", 0); g.dx = key("dx", 0); if (g.nx < 1 || g.nz < 1 || g.dx <= 0) die("missing nx, nz or dx");
-    g.ze = readField(dir + "/" + name + "_ze.f64", g.nz + 1); g.first = m.N; g.setup(); m.N += g.cells(); m.firstRow.push_back(m.nRows); m.nRows += g.nz; m.f.push_back(g); }
+    g.ze = readField(dir + "/" + name + "_ze.f64", g.nz + 1); g.first = m.N; const vec trace = readField(dir + "/" + name + "_trace.f64", 3*(size_t)g.nx, true); g.setup(trace.empty() ? NULL : &trace); if (g.curved && g.dip != 90) die("fault " + name + ": a bent fault has to be vertical");
+    const std::string joined = in.text(name + "_joined"); if (!joined.empty() && joined != "left" && joined != "right" && joined != "both") die(name + "_joined: left, right or both"); g.joined[0] = joined == "left" || joined == "both"; g.joined[1] = joined == "right" || joined == "both"; if (!g.plane() && !m.plates) die("bent and joined faults need loading = plates"); m.N += g.cells(); m.firstRow.push_back(m.nRows); m.nRows += g.nz; m.f.push_back(g); }
   const int nf = m.f.size(), N = m.N; if (!nf) die("missing key: faults"); if (!m.plates && nf > 1) die("loading = backslip is for one fault: it would fix how several share the motion");
   auto field = [&](const char *k, bool optional) { vec v; for (const Fault &g : m.f) { vec w = readField(dir + "/" + g.name + "_" + k + ".f64", g.cells(), optional); if (w.empty()) w.assign(g.cells(), 0.); v.insert(v.end(), w.begin(), w.end()); } return v; };
   m.a = field("a", false); m.b = field("b", false); m.Dc = field("Dc", false); m.sig0 = field("sN", false); m.G = field("creep", true); vec band = field("band", true), Ared = field("creepA", true); if (m.cohesive) m.Cmax = field("Cmax", false);
@@ -210,10 +223,12 @@ int main(int argc, char **argv)
   in.unread(); m.layout();
 
   for (int k = 0; k < nf; k++) { std::shared_ptr<SelfOperator> s; for (auto &q : m.self) if (q->same(m.f[k])) s = q; if (!s) s.reset(new SelfOperator(m.el, m.f[k])); m.self.push_back(s); }
-  if (m.plates && m.byDepth && !wantTransfer) for (int k = 0; k < nf; k++) { std::shared_ptr<EndsOperator> s; for (int j = 0; j < k; j++) if (m.self[j] == m.self[k]) s = m.ends[j]; if (!s) s.reset(new EndsOperator(m.el, m.f[k])); m.ends.push_back(s); }
-  for (int r = 0; r < nf; r++) for (int s = 0; s < nf; s++) if (r != s) { m.cross.emplace_back(new CrossOperator(m.el, m.f[r], m.f[s], blockTol, spacing)); m.pairR.push_back(r); m.pairF.push_back(s); }
-  mkdir(out.c_str(), 0755); double mb = 0; for (size_t k = 0; k < m.self.size(); k++) if (std::find(m.self.begin(), m.self.begin() + k, m.self[k]) == m.self.begin() + k) mb += m.self[k]->megabytes() + (k < m.ends.size() ? m.ends[k]->megabytes() : 0); for (auto &c : m.cross) mb += c->megabytes();
-  printf("%d cells on %d faults, %d root cells%s%s; stress operators %.0f MB", N, nf, m.nRoot, m.fabric ? ", fabric" : "", m.cohesive ? ", cohesion" : "", mb); if (nf > 1) printf(", faults %.1f km apart at the closest, rank up to %d", m.cross[0]->distance, m.cross[0]->rank()); printf("\n");
+  if (m.plates && m.byDepth && !wantTransfer) for (int k = 0; k < nf; k++) { std::shared_ptr<EndsOperator> s; if (!m.f[k].plane()) { m.ends.push_back(s); continue; } for (int j = 0; j < k; j++) if (m.self[j] == m.self[k]) s = m.ends[j]; if (!s) s.reset(new EndsOperator(m.el, m.f[k])); m.ends.push_back(s); }
+  for (int r = 0; r < nf; r++) for (int s = 0; s < nf; s++) if (r != s) { double d = 1e99; for (const Frame &a : m.f[r].col) for (const Frame &b : m.f[s].col) d = std::min(d, hypot(a.x - b.x, a.y - b.y)); const bool touch = m.f[r].dip == 90 && m.f[s].dip == 90 && d < 2;   // nodes would have to be denser than cells
+      if (!m.f[s].plane() || touch) { m.bentPair.emplace_back(new SurfaceOperator(m.el, m.f[r], m.f[s], NULL)); m.cross.emplace_back(nullptr); m.anyBent = true; } else { m.cross.emplace_back(new CrossOperator(m.el, m.f[r], m.f[s], blockTol, spacing)); m.bentPair.emplace_back(nullptr); } m.pairR.push_back(r); m.pairF.push_back(s); }
+  for (int k = 0; k < nf; k++) { if (m.f[k].plane()) { m.bent.emplace_back(nullptr); continue; } m.anyBent = true; m.bent.emplace_back(wantTransfer ? NULL : new SurfaceOperator(m.el, m.f[k], m.f[k], m.self[k].get())); } m.survey();
+  mkdir(out.c_str(), 0755); double mb = 0; for (size_t k = 0; k < m.self.size(); k++) if (std::find(m.self.begin(), m.self.begin() + k, m.self[k]) == m.self.begin() + k) mb += m.self[k]->megabytes() + (k < m.ends.size() && m.ends[k] ? m.ends[k]->megabytes() : 0); for (auto &c : m.cross) if (c) mb += c->megabytes(); for (auto &c : m.bent) if (c) mb += c->megabytes(); for (auto &c : m.bentPair) if (c) mb += c->megabytes();
+  printf("%d cells on %d faults, %d root cells%s%s; stress operators %.0f MB", N, nf, m.nRoot, m.fabric ? ", fabric" : "", m.cohesive ? ", cohesion" : "", mb); if (nf > 1 && m.cross[0]) printf(", faults %.1f km apart at the closest, rank up to %d", m.cross[0]->distance, m.cross[0]->rank()); if (m.anyBent) { int b = 0, j = 0; for (const Fault &g : m.f) { b += g.curved; j += g.joined[0] + g.joined[1]; } printf(", %d bent, %d joined ends", b, j); } printf("\n");
 
   if (wantTransfer) return transfer(m, out, argc == 4 ? atof(argv[3]) : m.f0);
   if (m.nRock) { m.blocks.reset(new BlockOperator(m.el, m.grid)); mb = m.blocks->megabytes(); double bottom = -1; SteadyFlow s;
