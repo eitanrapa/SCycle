@@ -52,6 +52,8 @@ p.add_argument('--flow', action='store_true', help='rock that flows, instead of 
 p.add_argument('--flow-rows', type=float, nargs='+', default=[21, 25, 0, 36, 42, 50, 60, 75, 100], metavar='KM', help='depths between the rows of blocks; 0 stands for the bottom of the faults')
 p.add_argument('--flow-grid', type=float, nargs=4, default=None, metavar=('NX', 'NY', 'DX', 'DY'), help='blocks along and across the plate motion and their size (km; default 16 x 32 over 200 km across and 40 km more than the faults at each end)')
 p.add_argument('--relax', type=float, default=1000.0, help='relaxation time of the normal stress (yr; 0: never)')
+p.add_argument('--normal-stress', type=float, default=50.0, help='on the faults at the start (MPa); it sets the stress drop of the earthquakes. Not for the benchmarks')
+p.add_argument('--healing', type=float, default=5.0, help='law k5: what the cohesion heals to in the end (MPa)')
 p.add_argument('--strength', type=float, default=0.0, help='the crust bears this much (MPa) of the push across the plates and of changes of normal stress, and yields, with --relax as its time, only beyond it (0: always)')
 p.add_argument('--exterior', type=float, default=100.0, help='time constant with which each fault, beyond its ends and below, follows its own slip (yr)')
 p.add_argument('--dips', type=float, nargs='+', default=[90.0], metavar='DEG', help='several: to the right of strike')
@@ -125,10 +127,10 @@ else:
         far = np.abs(x)*(((x > 0) | (joined.get(name) not in ('left', 'both'))) & ((x < 0) | (joined.get(name) not in ('right', 'both'))))   # no taper at a joined end
         end = 0 if q.two_d else ramp((far - (.5*L - q.end_taper))/(.5*q.end_taper)); end = np.maximum(end, ramp((.5*q.barrier + 2.5 - np.abs(x))/2.5)) if q.barrier > 0 and not q.two_d else end
         a, b = np.broadcast_to(a0 + end*np.maximum(b0 + .015 - a0, 0), s), np.broadcast_to(b0, s)
-        psi = f0 - b*np.log(Vp/v0); tau = (friction(a, 50., Vp, psi)**-4. + (3e-17/(1585*np.exp(-41570/T)))**(-4/3.))**-.25   # what the weaker of friction and the unweakened rock carries
+        psi = f0 - b*np.log(Vp/v0); tau = (friction(a, q.normal_stress, Vp, psi)**-4. + (3e-17/(1585*np.exp(-41570/T)))**(-4/3.))**-.25   # what the weaker of friction and the unweakened rock carries
         w = np.exp(-((z - 8)/(1.5 if q.two_d else 2.))**2 - (0 if q.two_d else ((x + .25*L)/5)**2)) if q.trigger == name else 0*z
-        for n, v in (('a', a), ('b', b), ('Dc', q.Dc), ('sN', 50.), ('tau', tau), ('psi', psi - a*w*np.log(1e-6/Vp)), ('creepA', creepA), ('band', band), ('creep', 0*creepA if q.flow else 20e3*creepA)): put(name, n, v, s)   # creep: rock 20 km wide per fault
-        if q.law == 'k5': put(name, 'Cmax', np.interp(z, [0, 11, 12, 500], [5, 5, 0, 0]), s)
+        for n, v in (('a', a), ('b', b), ('Dc', q.Dc), ('sN', q.normal_stress), ('tau', tau), ('psi', psi - a*w*np.log(1e-6/Vp)), ('creepA', creepA), ('band', band), ('creep', 0*creepA if q.flow else 20e3*creepA)): put(name, n, v, s)   # creep: rock 20 km wide per fault
+        if q.law == 'k5': put(name, 'Cmax', np.interp(z, [0, 11, 12, 500], [q.healing, q.healing, 0, 0]), s)
         put(name, 'ze', ze, (nz + 1,)); lines += ['%s_y0 = %.12g' % (name, y0), '%s_strike = %.12g' % (name, st)] + (['%s_x0 = %.12g' % (name, x0)] if x0 else []) + (['%s_nx = %d' % (name, n1)] if n1 != nx else []) + (['%s_joined = %s' % (name, joined[name])] if name in joined else []) \
             + (['%s_dip = %.12g' % (name, dips[name])] if dips.get(name, 90) != 90 else []) + (['%s_slip = oblique' % name] if name in q.oblique else [])
     lines = (['# one fault; law %s' % q.law, 'faults = A'] if q.single else ['# %d faults; law %s' % (len(faults), q.law), 'faults = ' + ' '.join(f[0] for f in faults)] if q.case == 'several'

@@ -22,6 +22,8 @@
  * plates). Where a fault is joined to one that carries its slip on (<fault>_goesOn), the even slip is that of both; what the slip of the faults at a junction does not add up to is not relaxed.
  *
  * Usage: planar3d run.in transfer [friction]     what every earthquake so far did to the stress on the other faults (see transfer())
+ *        planar3d run.in stress SLIP            what a given slip of all cells does to the stress on them: SLIP has right-lateral slip (m) as doubles, faults in order, row by row from the top, along strike in
+ *                                 each row; stress.f64 in outputDir gets the change of the shear stress (MPa, > 0: drives right-lateral slip) and then of the normal stress. For a start from a slip model
  *        planar3d run.in          keys: README.md; per-cell fields are written by make_input.py. SIGTERM or Ctrl-C: finish the step, write a checkpoint, stop;
  * starting again goes on from it.
  */
@@ -231,7 +233,7 @@ struct Event { bool on = false; double t0 = 0, peak = 0; int cell = 0; vec slip0
 
 int main(int argc, char **argv)
 {
-  const bool wantTransfer = argc >= 3 && !strcmp(argv[2], "transfer"); if (argc != 2 && !(wantTransfer && argc <= 4)) die("usage: planar3d run.in [transfer [friction]]");
+  const bool wantTransfer = argc >= 3 && !strcmp(argv[2], "transfer"), wantStress = argc == 4 && !strcmp(argv[2], "stress"); if (argc != 2 && !(wantTransfer && argc <= 4) && !wantStress) die("usage: planar3d run.in [transfer [friction] | stress SLIP]");
   Input in(argv[1]); Model m; const std::string out = in.text("outputDir"), dir = in.text("fields"); if (out.empty() || dir.empty()) die("missing key: outputDir or fields");
   nThreads() = (int)in.num("threads", 1); m.el.mu = in.num("mu", 30); m.el.nu = in.num("nu", .25); const double rho = in.num("rho", 3);
   m.eta = 0.5*sqrt(m.el.mu*rho); m.f0 = in.num("f0", .6); m.v0 = in.num("v0", 1e-6); m.plate = in.num("plateRate", 1e-9);
@@ -279,6 +281,9 @@ int main(int argc, char **argv)
 
   if (wantTransfer) return transfer(m, out, argc == 4 ? atof(argv[3]) : m.f0);
   if (m.relaxBends > 0) { m.evenSlip(goesOn); for (const auto &e : m.even) { printf("a metre of even slip on %s", m.f[e.k].name.c_str()); for (size_t j = 1; j < e.along.size(); j++) printf(", going on as %s", m.f[e.along[j]].name.c_str()); printf(": shear stress above 20 km"); for (int j = 0; j < nf; j++) { const Fault &g = m.f[j]; double s = 0, w = 0; for (int i = 0; i < g.cells(); i++) if (g.top + g.zc[i/g.nx]*g.sd < 20) { s += m.area[g.first + i]*e.g[g.first + i]; w += m.area[g.first + i]; } printf("%s %+.3f MPa on %s", j ? "," : "", s/w, g.name.c_str()); } printf("; relaxes in %g yr\n", m.relaxBends/YEAR); if (FILE *o = fopen((out + "/even_" + m.f[e.k].name + ".f64").c_str(), "wb")) { fwrite(e.g.data(), 8, e.g.size(), o); fclose(o); } } }
+  if (wantStress) { if (m.anyOblique) die("stress: for faults that slip along strike"); vec v = readTable(argv[3]), t(N, 0.), q(N, 0.); if ((int)v.size() != N) die("stress: the slip file needs one number per cell"); m.average(v.data());
+    for (int k = 0; k < nf; k++) { double *o = &t[m.f[k].first], *n = &q[m.f[k].first]; if (m.bent[k]) m.bent[k]->apply(&v[m.f[k].first], 0, NULL, o, n); else m.self[k]->apply(&v[m.f[k].first], o, n); } for (size_t c = 0; c < m.cross.size(); c++) m.onOther(c, &v[m.f[m.pairF[c]].first], &t[m.f[m.pairR[c]].first], &q[m.f[m.pairR[c]].first]);
+    m.average(t.data()); m.average(q.data()); FILE *o = fopen((out + "/stress.f64").c_str(), "wb"); if (!o || fwrite(t.data(), 8, N, o) != (size_t)N || fwrite(q.data(), 8, N, o) != (size_t)N) die("cannot write stress.f64"); fclose(o); printf("stress of the slip in %s: %s/stress.f64\n", argv[3], out.c_str()); return 0; }
   if (m.nRock) { m.blocks.reset(new BlockOperator(m.el, m.grid)); mb = m.blocks->megabytes(); double bottom = -1; SteadyFlow s;
     for (const Fault &g : m.f) { const double b = g.top + g.ze[g.nz]*g.sd; if (b != bottom) { s.solve(b, m.grid.ze[m.grid.nz], m.rockN, [&](double z) { size_t k = std::upper_bound(rz.begin(), rz.end(), z) - rz.begin(); k = std::min(rz.size() - 1, std::max((size_t)1, k)); const double w = std::min(1., std::max(0., (z - rz[k-1])/(rz[k] - rz[k-1]))); return exp(log(rA[k-1]) + w*log(rA[k]/rA[k-1])); }); bottom = b; }
       m.link.emplace_back(new RockLink(m.el, g, m.grid, patch, in.num("rock_tolerance", .1), m.byDepth && g.nx*g.dx < 1e4)); m.link.back()->setPattern(s); mb += m.link.back()->megabytes(); if (FILE *o = fopen((out + "/pattern_" + g.name + ".f64").c_str(), "wb")) { const vec &v = m.link.back()->pattern; fwrite(v.data(), 8, v.size(), o); fclose(o); } }
