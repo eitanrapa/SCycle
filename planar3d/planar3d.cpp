@@ -30,6 +30,7 @@
 #include <sys/stat.h>
 #include "rock.hpp"
 #include "surface.hpp"
+#include "oblique.hpp"
 static const double YEAR = 3.15576e7;
 static volatile sig_atomic_t stopSignal = 0;
 static void onSignal(int s) { stopSignal = s; }
@@ -79,10 +80,14 @@ struct Model
   std::vector<std::array<double, 2>> reach;               // strike of a fault, a mean over the stretch of the plate boundary that all faults cover; how it moves the plates past each other and apart
   // stress on the other fault of pair c from the slip of its fault alone
   void onOther(size_t c, const double *slip, double *t, double *s) const { if (bentPair[c]) bentPair[c]->apply(slip, 0, NULL, t, s); else cross[c]->apply(slip, t, s); }
+  // the same from slip along strike and up dip; t2: the stress along dip, where the other fault can slip there too
+  void onOther2(size_t c, const double *slip, const double *up, double *t, double *t2, double *s) const { if (!twoPair[c]) { onOther(c, slip, t, s); return; } const double *v[2] = {slip, up}, z[2] = {0, 0}; double *out[3] = {t, t2, s}; twoPair[c]->apply(v, z, NULL, out); }
   void survey() {
     loc.resize(N); reach.resize(f.size()); double lo = 1e99, hi = -1e99; for (const Fault &g : f) { for (int i = 0; i < g.cells(); i++) { const Frame &c = g.col[i % g.nx]; loc[g.first + i] = g.curved ? Local{{c.t[0], c.t[1]}, {c.n[0], c.n[1]}} : Local{{g.t[0], g.t[1]}, {g.n[0], g.n[1]}}; } for (int e = 0; e < 2; e++) { const Frame &c = e ? g.col.back() : g.col.front(); const double x = c.x + (e ? .5 : -.5)*g.dx*c.t[0]; lo = std::min(lo, x); hi = std::max(hi, x); } }
     for (size_t k = 0; k < f.size(); k++) { const Fault &g = f[k]; if (g.plane()) { reach[k] = {{g.t[0], g.t[1]}}; continue; } double a = 0, b = 0; for (const Frame &c : g.col) { const double w = fabs(g.dx*c.t[0])/(hi - lo); a += w*c.t[0]; b += w*c.t[1]; }
       for (int e = 0; e < 2; e++) if (!g.joined[e]) { const Frame &c = e ? g.col.back() : g.col.front(); const double x = c.x + (e ? .5 : -.5)*g.dx*c.t[0], w = std::max(0., e == (c.t[0] > 0) ? hi - x : x - lo)/(hi - lo); a += w*c.t[0]; b += w*c.t[1]; } reach[k] = {{a, b}}; } }
+  // faults that slip up and down dip as well (oblique.hpp): friction acts on the size of the shear stress and slips along it. Second components in the state: shear stress along dip, up-dip slip, their exteriors
+  std::vector<char> oblique; bool anyOblique = false; std::vector<std::unique_ptr<ObliqueSelf>> twoSelf; std::vector<std::unique_ptr<ObliquePair>> twoOwn, twoPair; double plate2 = 0; vec ve2, size1, dir1, dir2, W1, W2, U2, T2; int oTau2 = 0, oSlip2 = 0, oExt2 = 0;
   int N = 0, nBand = 0, nRoot = 0; double eta, f0, v0, plate, width, extTime, relax, creepN, beta = 0, gammaF = 1, tauC = 1, healT = 1, healD = 1; bool plates, fabric = false, cohesive = false, creeps = false;
   vec a, b, Dc, sig0, G, Cmax, area, total;                // per cell; area/total: weight in the fault's mean
   std::vector<int> owner, root, rootOf;                    // fault of a cell; index among the root cells (-1: none), and back
@@ -98,7 +103,7 @@ struct Model
   struct Group { int first, n; }; std::vector<Group> groups;
   void average(double *q) const { for (const Group &g : groups) { double s = 0; for (int i = 0; i < g.n; i++) s += q[g.first + i]; s /= g.n; for (int i = 0; i < g.n; i++) q[g.first + i] = s; } }
 
-  void layout() { oPsi = 0; oTau = N; oSig = 2*N; oSlip = 3*N; oExt = 4*N; oP = oExt + 2*nRows + f.size(); oC = oP + 1; oPhi = oC + (cohesive ? N : 0); oRock = oPhi + (fabric ? nRoot*nBand : 0); size = oRock + 6*nRock; flow.assign(6*nRock, 0.); V.resize(N); Vc.assign(N, 0.); U.resize(N); T.resize(N); S.resize(N); }
+  void layout() { oPsi = 0; oTau = N; oSig = 2*N; oSlip = 3*N; oExt = 4*N; oP = oExt + 2*nRows + f.size(); oC = oP + 1; oPhi = oC + (cohesive ? N : 0); oRock = oPhi + (fabric ? nRoot*nBand : 0); size = oRock + 6*nRock; if (anyOblique) { oTau2 = size; oSlip2 = oTau2 + N; oExt2 = oSlip2 + N; size = oExt2 + 2*nRows + f.size(); for (vec *q : {&size1, &dir1, &dir2, &W1, &W2, &U2, &T2}) q->assign(N, 0.); } flow.assign(6*nRock, 0.); V.resize(N); Vc.assign(N, 0.); U.resize(N); T.resize(N); S.resize(N); }
 
   // power-law flow of the blocks under their stress; engineering shear strains
   void flowRates(const double *s) { const int m = nRock, row = m/grid.nz; for (int i = 0; i < m; i++) { const double p = (s[i] + s[m+i] + s[2*m+i])/3, a = s[i] - p, b = s[m+i] - p, c = s[2*m+i] - p, u = s[3*m+i], v = s[4*m+i], w = s[5*m+i], t2 = .5*(a*a + b*b + c*c) + u*u + v*v + w*w, g = rockA[i/row]*(rockN == 3 ? t2 : pow(t2, .5*(rockN - 1)));
@@ -108,6 +113,7 @@ struct Model
   {
     evaluations++; const double *psi = &y[oPsi], *tau = &y[oTau], *sig = &y[oSig]; const int nf = f.size(), below = 2*nRows; ve.assign(below + nf, plate);
     static vec dVt; dVt.resize(N);
+    if (anyOblique) { const double *t2 = &y[oTau2]; for (int i = 0; i < N; i++) { if (!oblique[owner[i]]) { size1[i] = tau[i]; dir1[i] = 1; dir2[i] = 0; continue; } const double m = sqrt(tau[i]*tau[i] + t2[i]*t2[i]); size1[i] = m; dir1[i] = m > 0 ? tau[i]/m : 1; dir2[i] = m > 0 ? t2[i]/m : 0; } tau = size1.data(); }
     parfor(N, [&](int p, int q) { double e[512];
       for (int i0 = p; i0 < q; i0 += 256) { const int n = std::min(256, q - i0);
         for (int k = 0; k < n; k++) { const int i = i0 + k; double x = tau[i]; if (cohesive) { const double C = y[oC + i]; x = x > C ? x - C : x < -C ? x + C : 0; } x /= a[i]*sig[i]; const double s = psi[i]/a[i]; e[k] = x - s; e[n+k] = -x - s; }
@@ -130,29 +136,38 @@ struct Model
     // the exteriors, and the plates between them
     double Sxy = 0, Syy = 0, Pyy = 0;                      // rates of the plates' stress; Pyy: that across them with the yielding, which the shear stress feels (in the normal stress it is in its own term)
     if (plates) { double along = 0, across = 0;
-      for (int k = 0; k < nf; k++) { double all = 0; const int nx = f[k].nx, nz = f[k].nz, b = below + k, half = (nx + 1)/2; auto rate = [&](double now, int e) { return extTime > 0 ? (now - y[oExt + e])/extTime : now; };   // now: slip, or its rate where the exterior follows at once
-        for (int r = 0; r < nz; r++) { const int o = f[k].first + r*nx, e = firstRow[k] + r; auto sum = [&](int i0, int i1) { double m = 0; if (extTime > 0) for (int i = o + i0; i < o + i1; i++) m += y[oSlip + i]; else for (int i = o + i0; i < o + i1; i++) m += V[i] + Vc[i]; return m; };
+      if (anyOblique) { for (int i = 0; i < N; i++) { const double v = V[i] + Vc[i]; W1[i] = dir1[i]*v; W2[i] = dir2[i]*v; } ve2.assign(below + nf, 0.); }
+      for (int two = 0; two < (anyOblique ? 2 : 1); two++) { vec &ve = two ? ve2 : this->ve; const int oSlip = two ? oSlip2 : this->oSlip, oExt = two ? oExt2 : this->oExt;
+      for (int k = 0; k < nf; k++) { if (two && !oblique[k]) continue; double all = 0; const int nx = f[k].nx, nz = f[k].nz, b = below + k, half = (nx + 1)/2; auto rate = [&](double now, int e) { return extTime > 0 ? (now - y[oExt + e])/extTime : now; };   // now: slip, or its rate where the exterior follows at once
+        for (int r = 0; r < nz; r++) { const int o = f[k].first + r*nx, e = firstRow[k] + r; auto sum = [&](int i0, int i1) { double m = 0; if (extTime > 0) for (int i = o + i0; i < o + i1; i++) m += y[oSlip + i]; else if (anyOblique) for (int i = o + i0; i < o + i1; i++) m += two ? W2[i] : W1[i]; else for (int i = o + i0; i < o + i1; i++) m += V[i] + Vc[i]; return m; };
           double left = sum(0, nx/2), right = sum(half, nx); const double middle = sum(nx/2, half), m = left + middle + right; all += area[o]*m; left = bySide ? (left + middle)/half : m/nx; right = bySide ? (right + middle)/half : m/nx;   // a cell in the middle counts on both sides
           ve[e] = rate(left, e); ve[nRows + e] = rate(right, nRows + e); }
         ve[b] = rate(all/total[k], b); if (!byDepth) for (int r = 0; r < nz; r++) ve[firstRow[k] + r] = ve[nRows + firstRow[k] + r] = ve[b];
         for (int e = 0; e < 2; e++) if (f[k].joined[e]) for (int r = 0; r < nz; r++) ve[e*nRows + firstRow[k] + r] = ve[b];   // nothing goes on there
-        along += ve[b]*reach[k][0]; across += ve[b]*reach[k][1]; }
-      std::copy(ve.begin(), ve.end(), &d[oExt]);
+        if (two) { along += ve[b]*f[k].cd*f[k].t[1]; across -= ve[b]*f[k].cd*f[k].t[0]; }   // the side below the plane moves down dip
+        else { along += ve[b]*reach[k][0]; across += ve[b]*reach[k][1]; } } }
+      std::copy(ve.begin(), ve.end(), &d[oExt]); if (anyOblique) std::copy(ve2.begin(), ve2.end(), &d[oExt2]);
       if (nRock) { flowRates(&y[oRock]); const int row = nRock/grid.nz; const double all = row*grid.dx*grid.dy*grid.ze[grid.nz], Ly = grid.ny*grid.dy*1e3; for (int k = 0; k < nf; k++) { const double *q = link[k]->pattern.data(), v = ve[below + k]; for (int i = 0; i < 6*nRock; i++) flow[i] -= v*q[i]; }
         for (int i = 0; i < nRock; i++) { const double w = grid.volume(i/row)/all*Ly; along += w*flow[3*nRock + i]; across += w*flow[nRock + i]; } }   // what the rock takes up besides, a mean from the surface to the bottom of the blocks
       Sxy = el.mu*(plate - along)/width; Syy = -2*el.mu/(1 - el.nu)*across/width; Pyy = relax > 0 ? Syy - y[oP]/relax : Syy; }                   // GPa m/km = MPa; no strain along the plates, free top and base
-    else std::copy(ve.begin(), ve.end(), &d[oExt]);
+    else { if (anyOblique) { for (int i = 0; i < N; i++) { const double v = V[i] + Vc[i]; W1[i] = dir1[i]*v; W2[i] = dir2[i]*v; } ve2.assign(below + nf, plate2); std::copy(ve2.begin(), ve2.end(), &d[oExt2]); } std::copy(ve.begin(), ve.end(), &d[oExt]); }
 
     d[oP] = Pyy;
     // The whole plane of a fault sliding at the rate below it: no stress. To that add what the cells, and the rows beyond the ends, slide faster.
     parfor(N, [&](int p, int q) { for (int i = p; i < q; i++) { U[i] = V[i] + Vc[i] - ve[below + owner[i]]; T[i] = S[i] = 0; } }); if (anyBent) { W.resize(N); for (int i = 0; i < N; i++) W[i] = V[i] + Vc[i]; }   // no such plane for a bent or joined fault: all of its slip
     const bool rows = plates && byDepth; std::vector<vec> R(nf); if (rows) for (int k = 0; k < nf; k++) for (int side = 0; side < 2; side++) for (int r = 0; r < f[k].nz; r++) R[k].push_back(ve[side*nRows + firstRow[k] + r] - ve[below + k]);
+    std::vector<vec> R2(nf); if (anyOblique) { for (int i = 0; i < N; i++) { U[i] = W1[i] - ve[below + owner[i]]; U2[i] = W2[i] - ve2[below + owner[i]]; T2[i] = 0; } if (anyBent) W = W1; if (rows) for (int k = 0; k < nf; k++) for (int side = 0; side < 2; side++) for (int r = 0; r < f[k].nz; r++) R2[k].push_back(ve2[side*nRows + firstRow[k] + r] - ve2[below + k]); }
     std::vector<vec> Q; if (anyBent && rows) for (int k = 0; k < nf; k++) { Q.push_back(R[k]); for (double &x : Q.back()) x += ve[below + k]; }
-    for (int k = 0; k < nf; k++) { double *t = &T[f[k].first], *s = &S[f[k].first]; if (bent[k]) { bent[k]->apply(&W[f[k].first], ve[below + k], rows ? Q[k].data() : NULL, t, s); continue; } self[k]->apply(&U[f[k].first], t, s); if (rows) ends[k]->apply(R[k].data(), t, s); }
-    for (size_t c = 0; c < cross.size(); c++) if (bentPair[c]) bentPair[c]->apply(&W[f[pairF[c]].first], ve[below + pairF[c]], rows ? Q[pairF[c]].data() : NULL, &T[f[pairR[c]].first], &S[f[pairR[c]].first]); else cross[c]->apply(&U[f[pairF[c]].first], &T[f[pairR[c]].first], &S[f[pairR[c]].first], rows ? R[pairF[c]].data() : NULL);
+    // a plane against what goes on below it; a fault that is bent or joined with all of its slip
+    auto both = [&](int k, bool plane, const double *v[2], const double *e[2], double b[2], vec raw[2]) { v[0] = plane ? &U[f[k].first] : &W1[f[k].first]; v[1] = plane ? &U2[f[k].first] : &W2[f[k].first]; b[0] = ve[below + k]; b[1] = ve2[below + k]; if (!rows) { e[0] = e[1] = NULL; return; }
+      raw[0] = R[k]; raw[1] = R2[k]; if (!plane) for (int c = 0; c < 2; c++) for (double &x : raw[c]) x += b[c]; e[0] = raw[0].data(); e[1] = raw[1].data(); };
+    for (int k = 0; k < nf; k++) { double *t = &T[f[k].first], *s = &S[f[k].first]; if (anyOblique && oblique[k]) { const double *v[2], *e[2]; double b[2], *out[3] = {t, &T2[f[k].first], s}; vec raw[2]; both(k, !!twoSelf[k], v, e, b, raw); if (twoSelf[k]) twoSelf[k]->apply(v, rows ? e : NULL, out); else twoOwn[k]->apply(v, b, rows ? e : NULL, out); continue; }
+      if (bent[k]) { bent[k]->apply(&W[f[k].first], ve[below + k], rows ? Q[k].data() : NULL, t, s); continue; } self[k]->apply(&U[f[k].first], t, s); if (rows) ends[k]->apply(R[k].data(), t, s); }
+    for (size_t c = 0; c < cross.size(); c++) if (anyOblique && twoPair[c]) { const int r = pairR[c], k = pairF[c]; const double *v[2], *e[2]; double b[2], *out[3] = {&T[f[r].first], oblique[r] ? &T2[f[r].first] : NULL, &S[f[r].first]}; vec raw[2]; both(k, f[k].plane(), v, e, b, raw); twoPair[c]->apply(v, f[k].plane() ? NULL : b, rows ? e : NULL, out); }
+      else if (bentPair[c]) bentPair[c]->apply(&W[f[pairF[c]].first], ve[below + pairF[c]], rows ? Q[pairF[c]].data() : NULL, &T[f[pairR[c]].first], &S[f[pairR[c]].first]); else cross[c]->apply(&U[f[pairF[c]].first], &T[f[pairR[c]].first], &S[f[pairR[c]].first], rows ? R[pairF[c]].data() : NULL);
     if (nRock) { double *b = &d[oRock]; std::fill(b, b + 6*nRock, 0.); for (int i = 0; i < nRock; i++) { b[i] = el.nu*Pyy; b[nRock + i] = Pyy; b[3*nRock + i] = Sxy; } blocks->apply(flow.data(), b);
-      for (int k = 0; k < nf; k++) { link[k]->toRock(&U[f[k].first], NULL, rows ? R[k].data() : NULL, b); link[k]->toFault(flow.data(), &T[f[k].first], NULL, &S[f[k].first]); } }
-    average(T.data()); average(S.data());
+      for (int k = 0; k < nf; k++) { const bool o = anyOblique && oblique[k]; link[k]->toRock(&U[f[k].first], o ? &U2[f[k].first] : NULL, rows ? R[k].data() : NULL, b); link[k]->toFault(flow.data(), &T[f[k].first], o ? &T2[f[k].first] : NULL, &S[f[k].first]); } }
+    average(T.data()); average(S.data()); if (anyOblique) average(T2.data());
 
     parfor(N, [&](int p, int q) { double e[256];
       for (int i0 = p; i0 < q; i0 += 256) { const int n = std::min(256, q - i0); for (int k = 0; k < n; k++) e[k] = (f0 - psi[i0+k])/b[i0+k]; vexp(e, n);
@@ -160,33 +175,40 @@ struct Model
           const double lt = g.t[0]*(Pyy*el.nu*g.n[0] + Sxy*g.n[1]) + g.t[1]*(Sxy*g.n[0] + Pyy*g.n[1]), ln = -(g.n[0]*(Syy*el.nu*g.n[0] + Sxy*g.n[1]) + g.n[1]*(Sxy*g.n[0] + Syy*g.n[1]));
           const double dp = b[i]*v0/Dc[i]*(e[k] - fabs(V[i])/v0), ds = S[i] + ln - (relax > 0 ? (sig[i] - sig0[i])/relax : 0); double x = tau[i], dC = 0;
           if (cohesive) { const double C = y[oC + i]; dC = (Cmax[i] - C)/healT - C*fabs(V[i])/healD; d[oC + i] = dC; x = x > C ? x - C : x < -C ? x + C : 0; }
-          d[oPsi + i] = dp; d[oSig + i] = ds; d[oSlip + i] = V[i] + Vc[i];
+          d[oPsi + i] = dp; d[oSig + i] = ds;
+          if (anyOblique) { d[oSlip + i] = W1[i]; d[oSlip2 + i] = W2[i]; if (!oblique[owner[i]]) d[oTau2 + i] = 0; else {   // the size of the stress as below; its direction turns with what the stress rate has across it
+              const Fault &h = f[owner[i]]; const double e0 = h.cd*g.t[1], e1 = -h.cd*g.t[0], lt2 = e0*(Pyy*el.nu*g.n[0] + Sxy*g.n[1]) + e1*(Sxy*g.n[0] + Pyy*g.n[1]), r1 = T[i] + lt, r2 = T2[i] + lt2, c1 = dir1[i], c2 = dir2[i];
+              const double m = (r1*c1 + r2*c2 + eta*(V[i]/a[i]*dp + dVt[i]*(x/sig[i]*ds + (x > 0 ? dC : -dC))))/(1 + eta*dVt[i]), w = (r2*c1 - r1*c2)/(1 + (tau[i] > 0 ? eta*V[i]/tau[i] : 0)); d[oTau + i] = m*c1 - w*c2; d[oTau2 + i] = m*c2 + w*c1; continue; } }
+          else d[oSlip + i] = V[i] + Vc[i];
           d[oTau + i] = (T[i] + lt + eta*(V[i]/a[i]*dp + dVt[i]*(x/sig[i]*ds + (x > 0 ? dC : -dC))))/(1 + eta*dVt[i]); } } });
   }
 };
 
+// For a fault with oblique slip the shear stress is the one along the slip of its own last earthquake.
 // Static stress change on every other fault from the slip of each earthquake in outputDir: transfer.csv, and transfer.f32 with the shear and then the normal stress change of every cell
 // of the other fault (MPa, floats, in the order of transfer.csv). Coulomb: shear - friction x normal (> 0: closer to failure). Means are over the cells that weaken with slip rate (a < b).
 static int transfer(const Model &m, const std::string &out, double friction)
 {
-  struct Quake { int k; double t, x, z; }; std::vector<Quake> q; std::ifstream in(out + "/events.csv"); std::string l, w; std::getline(in, l); const int nf = m.f.size();
-  while (std::getline(in, l)) { std::istringstream s(l); std::vector<std::string> c; while (std::getline(s, w, ',')) c.push_back(w); if (c.size() < 15) break; Quake e = {-1, atof(c[2].c_str()), atof(c[5].c_str()), atof(c[6].c_str())}; for (int k = 0; k < nf; k++) if (m.f[k].name == c[1]) e.k = k; if (e.k < 0) die("events.csv names a fault that run.in does not have"); q.push_back(e); }
-  FILE *fs = fopen((out + "/event_slip.f32").c_str(), "rb"), *fo = fopen((out + "/transfer.csv").c_str(), "w"), *ff = fopen((out + "/transfer.f32").c_str(), "wb"); if (!fs || !fo || !ff) die("cannot read event_slip.f32 or write transfer.csv in " + out);
+  struct Quake { int k; double t, x, z, rake; }; std::vector<Quake> q; std::ifstream in(out + "/events.csv"); std::string l, w; std::getline(in, l); const int nf = m.f.size();
+  while (std::getline(in, l)) { std::istringstream s(l); std::vector<std::string> c; while (std::getline(s, w, ',')) c.push_back(w); if (c.size() < 15) break; Quake e = {-1, atof(c[2].c_str()), atof(c[5].c_str()), atof(c[6].c_str()), c.size() > 15 ? atof(c[15].c_str())*M_PI/180 : 0}; for (int k = 0; k < nf; k++) if (m.f[k].name == c[1]) e.k = k; if (e.k < 0) die("events.csv names a fault that run.in does not have"); q.push_back(e); }
+  FILE *fu = m.anyOblique ? fopen((out + "/event_updip.f32").c_str(), "rb") : NULL, *fs = fopen((out + "/event_slip.f32").c_str(), "rb"), *fo = fopen((out + "/transfer.csv").c_str(), "w"), *ff = fopen((out + "/transfer.f32").c_str(), "wb"); if (!fs || !fo || !ff) die("cannot read event_slip.f32 or write transfer.csv in " + out);
   fprintf(fo, "event,fault,onset_yr,on,shear_MPa,normal_MPa,coulomb_MPa,coulomb_min_MPa,coulomb_max_MPa,closer_fraction,next_onset_yr,next_x_km,next_depth_km,next_shear_MPa,next_normal_MPa,next_coulomb_MPa\n"); std::vector<double> sum(nf*nf, 0.), up(nf*nf, 0.); std::vector<int> count(nf*nf, 0);
-  for (size_t e = 0; e < q.size(); e++) { const int k = q[e].k, n = m.f[k].cells(); std::vector<float> raw(n); if (fread(raw.data(), 4, n, fs) != (size_t)n) die("event_slip.f32 is shorter than events.csv"); const vec s(raw.begin(), raw.end());
-    for (size_t c = 0; c < m.cross.size(); c++) if (m.pairF[c] == k) { const int r = m.pairR[c]; const Fault &g = m.f[r]; vec T(g.cells(), 0.), S(g.cells(), 0.); m.onOther(c, s.data(), T.data(), S.data()); double A = 0, t = 0, o = 0, lo = 1e30, hi = -1e30, closer = 0;
+  for (size_t e = 0; e < q.size(); e++) { const int k = q[e].k, n = m.f[k].cells(); std::vector<float> raw(n); if (fread(raw.data(), 4, n, fs) != (size_t)n) die("event_slip.f32 is shorter than events.csv"); const vec s(raw.begin(), raw.end()); vec u(n, 0.); if (fu) { if (fread(raw.data(), 4, n, fu) != (size_t)n) die("event_updip.f32 is shorter than events.csv"); u.assign(raw.begin(), raw.end()); }
+    for (size_t c = 0; c < m.cross.size(); c++) if (m.pairF[c] == k) { const int r = m.pairR[c]; const Fault &g = m.f[r]; vec T(g.cells(), 0.), S(g.cells(), 0.); if (!m.anyOblique) m.onOther(c, s.data(), T.data(), S.data());
+        else { vec D(g.cells(), 0.); m.onOther2(c, s.data(), u.data(), T.data(), D.data(), S.data()); if (m.oblique[r]) { double rk = 0; for (const Quake &o : q) if (o.k == r) rk = o.rake; for (int i = 0; i < g.cells(); i++) T[i] = T[i]*cos(rk) + D[i]*sin(rk); } }
+         double A = 0, t = 0, o = 0, lo = 1e30, hi = -1e30, closer = 0;
         for (int i = 0; i < g.cells(); i++) if (m.a[g.first + i] < m.b[g.first + i]) { const double a = m.area[g.first + i], C = T[i] - friction*S[i]; A += a; t += a*T[i]; o += a*S[i]; lo = std::min(lo, C); hi = std::max(hi, C); if (C > 0) closer += a; }
         if (A == 0) A = 1;
         size_t j = e + 1; while (j < q.size() && q[j].k != r) j++;
         fprintf(fo, "%zu,%s,%.6f,%s,%.5f,%.5f,%.5f,%.5f,%.5f,%.3f", e + 1, m.f[k].name.c_str(), q[e].t, g.name.c_str(), t/A, o/A, (t - friction*o)/A, lo, hi, closer/A);
         if (j < q.size()) { const int i = std::max(0, std::min(g.nx - 1, (int)std::floor(q[j].x/g.dx + .5*g.nx))); int z = 0; while (z + 1 < g.nz && g.top + g.ze[z + 1]*g.sd < q[j].z) z++; const int at = z*g.nx + i; fprintf(fo, ",%.6f,%.2f,%.2f,%.5f,%.5f,%.5f\n", q[j].t, q[j].x, q[j].z, T[at], S[at], T[at] - friction*S[at]); } else fprintf(fo, ",,,,,,\n");
         const std::vector<float> a(T.begin(), T.end()), b(S.begin(), S.end()); fwrite(a.data(), 4, a.size(), ff); fwrite(b.data(), 4, b.size(), ff); sum[k*nf + r] += (t - friction*o)/A; up[k*nf + r] += closer/A; count[k*nf + r]++; } }
-  fclose(fs); fclose(fo); fclose(ff);
+  fclose(fs); fclose(fo); fclose(ff); if (fu) fclose(fu);
   for (int k = 0; k < nf; k++) for (int r = 0; r < nf; r++) if (count[k*nf + r]) printf("%d earthquakes on %s change the Coulomb stress on %s by %+.3f MPa on average; %.0f %% of its locked part comes closer to failure\n", count[k*nf + r], m.f[k].name.c_str(), m.f[r].name.c_str(), sum[k*nf + r]/count[k*nf + r], 100*up[k*nf + r]/count[k*nf + r]);
   return 0;
 }
 
-struct Event { bool on = false; double t0 = 0, peak = 0; int cell = 0; vec slip0; };
+struct Event { bool on = false; double t0 = 0, peak = 0; int cell = 0; vec slip0, up0; };
 
 int main(int argc, char **argv)
 {
@@ -204,13 +226,14 @@ int main(int argc, char **argv)
   while (names >> name) { Fault g; g.name = name; auto key = [&](const char *k, double def) { return in.num(name + "_" + k, in.num(k, def)); };
     g.x0 = key("x0", 0); g.y0 = key("y0", 0); g.top = key("top", 0); g.strike = key("strike", 0); g.dip = key("dip", 90); g.nx = (int)key("nx", 0); g.nz = (int)key("nz", 0); g.dx = key("dx", 0); if (g.nx < 1 || g.nz < 1 || g.dx <= 0) die("missing nx, nz or dx");
     g.ze = readField(dir + "/" + name + "_ze.f64", g.nz + 1); g.first = m.N; const vec trace = readField(dir + "/" + name + "_trace.f64", 3*(size_t)g.nx, true); g.setup(trace.empty() ? NULL : &trace); if (g.curved && g.dip != 90) die("fault " + name + ": a bent fault has to be vertical");
+    const std::string slides = in.text(name + "_slip", "strike"); if (slides != "strike" && slides != "oblique") die(name + "_slip: strike or oblique"); m.oblique.push_back(slides == "oblique"); m.anyOblique = m.anyOblique || m.oblique.back();
     const std::string joined = in.text(name + "_joined"); if (!joined.empty() && joined != "left" && joined != "right" && joined != "both") die(name + "_joined: left, right or both"); g.joined[0] = joined == "left" || joined == "both"; g.joined[1] = joined == "right" || joined == "both"; if (!g.plane() && !m.plates) die("bent and joined faults need loading = plates"); m.N += g.cells(); m.firstRow.push_back(m.nRows); m.nRows += g.nz; m.f.push_back(g); }
   const int nf = m.f.size(), N = m.N; if (!nf) die("missing key: faults"); if (!m.plates && nf > 1) die("loading = backslip is for one fault: it would fix how several share the motion");
   auto field = [&](const char *k, bool optional) { vec v; for (const Fault &g : m.f) { vec w = readField(dir + "/" + g.name + "_" + k + ".f64", g.cells(), optional); if (w.empty()) w.assign(g.cells(), 0.); v.insert(v.end(), w.begin(), w.end()); } return v; };
   m.a = field("a", false); m.b = field("b", false); m.Dc = field("Dc", false); m.sig0 = field("sN", false); m.G = field("creep", true); vec band = field("band", true), Ared = field("creepA", true); if (m.cohesive) m.Cmax = field("Cmax", false);
-  vec tau0 = field("tau", false), psi0 = field("psi", false), sin0 = field("cohesion", true);
+  vec tau0 = field("tau", false), psi0 = field("psi", false), sin0 = field("cohesion", true), two0 = field("tau2", true);
   for (const Fault &g : m.f) for (int r = 0; r < g.nz; r++) { const int n = (int)((g.ze[r+1] - g.ze[r])/g.dx + 1e-9), k = n > 1 ? std::max(1, (int)std::lround((double)g.nx/n)) : 0; for (int j = 0; j < k; j++) { const int a = (int)((long)g.nx*j/k), b = (int)((long)g.nx*(j + 1)/k); m.groups.push_back({g.first + r*g.nx + a, b - a}); } }
-  for (vec *q : {&m.a, &m.b, &m.Dc, &m.sig0, &m.G, &tau0, &psi0, &sin0, &m.Cmax, &band, &Ared}) if (!q->empty()) m.average(q->data());
+  for (vec *q : {&m.a, &m.b, &m.Dc, &m.sig0, &m.G, &tau0, &psi0, &sin0, &two0, &m.Cmax, &band, &Ared}) if (!q->empty()) m.average(q->data());
   m.owner.resize(N); m.area.resize(N); m.total.assign(nf, 0.); m.root.assign(N, -1); for (int k = 0; k < nf; k++) for (int i = 0; i < m.f[k].cells(); i++) { const int c = m.f[k].first + i, r = i/m.f[k].nx; m.owner[c] = k; m.area[c] = m.f[k].dx*(m.f[k].ze[r+1] - m.f[k].ze[r]); m.total[k] += m.area[c]; }
   m.dy = (0.5*bandWidth + bandTaper)/m.nBand; auto ramp = [](double x) { x = std::min(1., std::max(0., x)); return .5*(1 - cos(M_PI*x)); };
   for (int i = 0; i < N; i++) { if (m.G[i] > 0 || band[i] > 0) m.creeps = true; if (band[i] > 0) { m.root[i] = m.nRoot++; m.rootOf.push_back(i); for (int j = 0; j < m.nBand; j++) m.Gb.push_back(2*m.dy*1e3*Ared[i]*pow(bandFactor, band[i]*ramp((0.5*bandWidth + bandTaper - (j + .5)*m.dy)/bandTaper))); } }   // both sides of the root
@@ -220,15 +243,18 @@ int main(int argc, char **argv)
     g.ze = readTable(dir + "/rock_ze.f64"); rz = readTable(dir + "/rock_z.f64"); rA = readTable(dir + "/rock_A.f64"); rT = readTable(dir + "/rock_tau.f64"); g.nz = (int)g.ze.size() - 1; if (g.ny < 1 || g.nz < 1 || g.dx <= 0 || g.dy <= 0 || rA.size() != rz.size() || rT.size() != rz.size() || rz.size() < 2) die("rock_nx: give rock_ny, rock_dx, rock_dy and the fields rock_ze, rock_z, rock_A, rock_tau");
     m.nRock = g.n(); auto at = [&](const vec &v, double z) { size_t k = std::upper_bound(rz.begin(), rz.end(), z) - rz.begin(); k = std::min(rz.size() - 1, std::max((size_t)1, k)); return v[k-1] + (v[k] - v[k-1])*std::min(1., std::max(0., (z - rz[k-1])/(rz[k] - rz[k-1]))); };
     for (int r = 0; r < g.nz; r++) { double a = 0, t = 0; for (int k = 0; k < 40; k++) { const double z = g.ze[r] + (k + .5)/40*g.h(r); a += at(rA, z)/40; t += at(rT, z)/40; } m.rockA.push_back(a); rockTau.push_back(t); } }
+  const double rake = in.num("rake", 0)*M_PI/180; if (!m.plates && rake != 0) { if (!m.anyOblique) die("rake: the fault needs <fault>_slip = oblique"); m.plate2 = m.plate*sin(rake); m.plate = fabs(cos(rake)) < 1e-12 ? 0 : m.plate*cos(rake); }
   in.unread(); m.layout();
 
   for (int k = 0; k < nf; k++) { std::shared_ptr<SelfOperator> s; for (auto &q : m.self) if (q->same(m.f[k])) s = q; if (!s) s.reset(new SelfOperator(m.el, m.f[k])); m.self.push_back(s); }
   if (m.plates && m.byDepth && !wantTransfer) for (int k = 0; k < nf; k++) { std::shared_ptr<EndsOperator> s; if (!m.f[k].plane()) { m.ends.push_back(s); continue; } for (int j = 0; j < k; j++) if (m.self[j] == m.self[k]) s = m.ends[j]; if (!s) s.reset(new EndsOperator(m.el, m.f[k])); m.ends.push_back(s); }
-  for (int r = 0; r < nf; r++) for (int s = 0; s < nf; s++) if (r != s) { double d = 1e99; for (const Frame &a : m.f[r].col) for (const Frame &b : m.f[s].col) d = std::min(d, hypot(a.x - b.x, a.y - b.y)); const bool touch = m.f[r].dip == 90 && m.f[s].dip == 90 && d < 2;   // nodes would have to be denser than cells
+  for (int r = 0; r < nf; r++) for (int s = 0; s < nf; s++) if (r != s && m.anyOblique && (m.oblique[r] || m.oblique[s])) { m.bentPair.emplace_back(nullptr); m.cross.emplace_back(nullptr); m.twoPair.emplace_back(new ObliquePair(m.el, m.f[r], m.f[s])); m.pairR.push_back(r); m.pairF.push_back(s); }
+    else if (r != s) { m.twoPair.emplace_back(nullptr); double d = 1e99; for (const Frame &a : m.f[r].col) for (const Frame &b : m.f[s].col) d = std::min(d, hypot(a.x - b.x, a.y - b.y)); const bool touch = m.f[r].dip == 90 && m.f[s].dip == 90 && d < 2;   // nodes would have to be denser than cells
       if (!m.f[s].plane() || touch) { m.bentPair.emplace_back(new SurfaceOperator(m.el, m.f[r], m.f[s], NULL)); m.cross.emplace_back(nullptr); m.anyBent = true; } else { m.cross.emplace_back(new CrossOperator(m.el, m.f[r], m.f[s], blockTol, spacing)); m.bentPair.emplace_back(nullptr); } m.pairR.push_back(r); m.pairF.push_back(s); }
-  for (int k = 0; k < nf; k++) { if (m.f[k].plane()) { m.bent.emplace_back(nullptr); continue; } m.anyBent = true; m.bent.emplace_back(wantTransfer ? NULL : new SurfaceOperator(m.el, m.f[k], m.f[k], m.self[k].get())); } m.survey();
-  mkdir(out.c_str(), 0755); double mb = 0; for (size_t k = 0; k < m.self.size(); k++) if (std::find(m.self.begin(), m.self.begin() + k, m.self[k]) == m.self.begin() + k) mb += m.self[k]->megabytes() + (k < m.ends.size() && m.ends[k] ? m.ends[k]->megabytes() : 0); for (auto &c : m.cross) if (c) mb += c->megabytes(); for (auto &c : m.bent) if (c) mb += c->megabytes(); for (auto &c : m.bentPair) if (c) mb += c->megabytes();
-  printf("%d cells on %d faults, %d root cells%s%s; stress operators %.0f MB", N, nf, m.nRoot, m.fabric ? ", fabric" : "", m.cohesive ? ", cohesion" : "", mb); if (nf > 1 && m.cross[0]) printf(", faults %.1f km apart at the closest, rank up to %d", m.cross[0]->distance, m.cross[0]->rank()); if (m.anyBent) { int b = 0, j = 0; for (const Fault &g : m.f) { b += g.curved; j += g.joined[0] + g.joined[1]; } printf(", %d bent, %d joined ends", b, j); } printf("\n");
+  for (int k = 0; k < nf; k++) { const bool two = m.oblique[k] && !wantTransfer; m.twoSelf.emplace_back(two && m.f[k].plane() ? new ObliqueSelf(m.el, m.f[k], m.plates && m.byDepth && m.f[k].nx*m.f[k].dx < 1e4) : NULL); m.twoOwn.emplace_back(two && !m.f[k].plane() ? new ObliquePair(m.el, m.f[k], m.f[k]) : NULL); }
+  for (int k = 0; k < nf; k++) { if (m.f[k].plane() || m.oblique[k]) { m.bent.emplace_back(nullptr); m.anyBent = m.anyBent || !m.f[k].plane(); continue; } m.anyBent = true; m.bent.emplace_back(wantTransfer ? NULL : new SurfaceOperator(m.el, m.f[k], m.f[k], m.self[k].get())); } m.survey();
+  mkdir(out.c_str(), 0755); double mb = 0; for (size_t k = 0; k < m.self.size(); k++) if (std::find(m.self.begin(), m.self.begin() + k, m.self[k]) == m.self.begin() + k) mb += m.self[k]->megabytes() + (k < m.ends.size() && m.ends[k] ? m.ends[k]->megabytes() : 0); for (auto &c : m.cross) if (c) mb += c->megabytes(); for (auto &c : m.bent) if (c) mb += c->megabytes(); for (auto &c : m.bentPair) if (c) mb += c->megabytes(); for (auto &c : m.twoSelf) if (c) mb += c->megabytes(); for (auto &c : m.twoOwn) if (c) mb += c->megabytes(); for (auto &c : m.twoPair) if (c) mb += c->megabytes();
+  printf("%d cells on %d faults, %d root cells%s%s; stress operators %.0f MB", N, nf, m.nRoot, m.fabric ? ", fabric" : "", m.cohesive ? ", cohesion" : "", mb); if (nf > 1 && m.cross[0]) printf(", faults %.1f km apart at the closest, rank up to %d", m.cross[0]->distance, m.cross[0]->rank()); if (m.anyBent) { int b = 0, j = 0; for (const Fault &g : m.f) { b += g.curved; j += g.joined[0] + g.joined[1]; } printf(", %d bent, %d joined ends", b, j); } if (m.anyOblique) { int o = 0; for (char q : m.oblique) o += q; printf(", %d with oblique slip", o); } printf("\n");
 
   if (wantTransfer) return transfer(m, out, argc == 4 ? atof(argv[3]) : m.f0);
   if (m.nRock) { m.blocks.reset(new BlockOperator(m.el, m.grid)); mb = m.blocks->megabytes(); double bottom = -1; SteadyFlow s;
@@ -236,16 +262,16 @@ int main(int argc, char **argv)
       m.link.emplace_back(new RockLink(m.el, g, m.grid, patch, in.num("rock_tolerance", .1), m.byDepth && g.nx*g.dx < 1e4)); m.link.back()->setPattern(s); mb += m.link.back()->megabytes(); if (FILE *o = fopen((out + "/pattern_" + g.name + ".f64").c_str(), "wb")) { const vec &v = m.link.back()->pattern; fwrite(v.data(), 8, v.size(), o); fclose(o); } }
     printf("%d x %d x %d blocks of flowing rock from %g to %g km, %.0f MB\n", m.grid.nx, m.grid.ny, m.grid.nz, m.grid.ze[0], m.grid.ze[m.grid.nz], mb); }
 
-  vec y(m.size, 0.), y1, k1(m.size, 0.), k2(m.size, 0.), k3(m.size, 0.), k4(m.size, 0.); std::copy(psi0.begin(), psi0.end(), y.begin() + m.oPsi); std::copy(tau0.begin(), tau0.end(), y.begin() + m.oTau); std::copy(m.sig0.begin(), m.sig0.end(), y.begin() + m.oSig); for (int i = 0; i < m.nRock; i++) y[m.oRock + 3*m.nRock + i] = rockTau[i/(m.nRock/m.grid.nz)]; if (m.cohesive) std::copy(sin0.begin(), sin0.end(), y.begin() + m.oC);
+  vec y(m.size, 0.), y1, k1(m.size, 0.), k2(m.size, 0.), k3(m.size, 0.), k4(m.size, 0.); std::copy(psi0.begin(), psi0.end(), y.begin() + m.oPsi); std::copy(tau0.begin(), tau0.end(), y.begin() + m.oTau); std::copy(m.sig0.begin(), m.sig0.end(), y.begin() + m.oSig); for (int i = 0; i < m.nRock; i++) y[m.oRock + 3*m.nRock + i] = rockTau[i/(m.nRock/m.grid.nz)]; if (m.cohesive) std::copy(sin0.begin(), sin0.end(), y.begin() + m.oC); if (m.anyOblique) for (int i = 0; i < N; i++) if (m.oblique[m.owner[i]]) y[m.oTau2 + i] = two0[i];
   double t = 0, h = 1e-2, eold = 1, tSeries = -1e30; long step = 0, rejected = 0, events = 0; std::vector<Event> ev(nf);
   const std::string cp = out + "/checkpoint.bin"; const double head[4] = {20261228, (double)m.size, (double)N, (double)nf}; bool resumed = false;
   if (FILE *c = fopen(cp.c_str(), "rb")) { double g[4], q[8]; if (fread(g, 8, 4, c) != 4 || memcmp(g, head, sizeof g)) die("the checkpoint in " + out + " is from another problem"); if (fread(q, 8, 8, c) != 8 || fread(y.data(), 8, m.size, c) != (size_t)m.size) die("bad checkpoint");
     t = q[0]; h = q[1]; eold = q[2]; tSeries = q[3]; step = (long)q[4]; rejected = (long)q[5]; events = (long)q[6];
-    for (Event &e : ev) { double w[4]; if (fread(w, 8, 4, c) != 4) die("bad checkpoint"); e.on = w[0] > 0; e.t0 = w[1]; e.peak = w[2]; e.cell = (int)w[3]; if (e.on) { e.slip0.resize(N); if (fread(e.slip0.data(), 8, N, c) != (size_t)N) die("bad checkpoint"); } } fclose(c); resumed = true; printf("RESTARTING from step %ld, %.3f yr\n", step, t/YEAR); }
+    for (Event &e : ev) { double w[4]; if (fread(w, 8, 4, c) != 4) die("bad checkpoint"); e.on = w[0] > 0; e.t0 = w[1]; e.peak = w[2]; e.cell = (int)w[3]; if (e.on) { e.slip0.resize(N); if (fread(e.slip0.data(), 8, N, c) != (size_t)N) die("bad checkpoint"); if (m.anyOblique) { e.up0.resize(N); if (fread(e.up0.data(), 8, N, c) != (size_t)N) die("bad checkpoint"); } } } fclose(c); resumed = true; printf("RESTARTING from step %ld, %.3f yr\n", step, t/YEAR); }
   auto checkpoint = [&]() { const std::string tmp = cp + ".tmp"; FILE *c = fopen(tmp.c_str(), "wb"); if (!c) die("cannot write " + tmp); const double q[8] = {t, h, eold, tSeries, (double)step, (double)rejected, (double)events, 0}; bool ok = fwrite(head, 8, 4, c) == 4 && fwrite(q, 8, 8, c) == 8 && fwrite(y.data(), 8, m.size, c) == (size_t)m.size;
-    for (Event &e : ev) { const double w[4] = {(double)e.on, e.t0, e.peak, (double)e.cell}; ok = ok && fwrite(w, 8, 4, c) == 4 && (!e.on || fwrite(e.slip0.data(), 8, N, c) == (size_t)N); } ok = fclose(c) == 0 && ok; if (!ok) die("cannot write the checkpoint (disk full?)"); rename(tmp.c_str(), cp.c_str()); };
-  FILE *fe = fopen((out + "/events.csv").c_str(), resumed ? "a" : "w"), *fs = fopen((out + "/series.csv").c_str(), resumed ? "a" : "w"), *fd = fopen((out + "/event_slip.f32").c_str(), resumed ? "ab" : "wb"); if (!fe || !fs || !fd) die("cannot write to " + out);
-  if (!resumed) { fprintf(fe, "event,fault,onset_yr,duration_s,peakV_m_per_s,x_km,depth_km,moment_Nm,Mw,area_km2,length_km,mean_slip_m,max_slip_m,dtau_MPa,dsig_MPa\n"); fprintf(fs, "step,time_yr"); for (const Fault &g : m.f) for (const char *q : {"maxV", "potencyRate_m3_per_s", "slip10_m", "rootRate_m_per_s", "tau_MPa", "sig_MPa", "exteriorSlip_m"}) fprintf(fs, ",%s_%s", g.name.c_str(), q); fprintf(fs, "\n"); }
+    for (Event &e : ev) { const double w[4] = {(double)e.on, e.t0, e.peak, (double)e.cell}; ok = ok && fwrite(w, 8, 4, c) == 4 && (!e.on || (fwrite(e.slip0.data(), 8, N, c) == (size_t)N && (!m.anyOblique || fwrite(e.up0.data(), 8, N, c) == (size_t)N))); } ok = fclose(c) == 0 && ok; if (!ok) die("cannot write the checkpoint (disk full?)"); rename(tmp.c_str(), cp.c_str()); };
+  FILE *fe = fopen((out + "/events.csv").c_str(), resumed ? "a" : "w"), *fs = fopen((out + "/series.csv").c_str(), resumed ? "a" : "w"), *fd = fopen((out + "/event_slip.f32").c_str(), resumed ? "ab" : "wb"); FILE *fu = m.anyOblique ? fopen((out + "/event_updip.f32").c_str(), resumed ? "ab" : "wb") : NULL; if (!fe || !fs || !fd) die("cannot write to " + out);
+  if (!resumed) { fprintf(fe, "event,fault,onset_yr,duration_s,peakV_m_per_s,x_km,depth_km,moment_Nm,Mw,area_km2,length_km,mean_slip_m,max_slip_m,dtau_MPa,dsig_MPa%s\n", m.anyOblique ? ",rake_deg" : ""); fprintf(fs, "step,time_yr"); for (const Fault &g : m.f) for (const char *q : {"maxV", "potencyRate_m3_per_s", "slip10_m", "rootRate_m_per_s", "tau_MPa", "sig_MPa", "exteriorSlip_m"}) fprintf(fs, ",%s_%s", g.name.c_str(), q); for (int k = 0; k < nf; k++) if (m.oblique[k]) fprintf(fs, ",%s_upDip10_m,%s_dipTau_MPa", m.f[k].name.c_str(), m.f[k].name.c_str()); fprintf(fs, "\n"); }
   signal(SIGTERM, onSignal); signal(SIGINT, onSignal);
 
   // stress at the start of an event, for its stress drop
@@ -260,6 +286,7 @@ int main(int argc, char **argv)
     std::vector<double> part(64, 0.); double *pp = part.data(); const double *p4 = k4.data(); // largest error: psi, tau and sig as friction, Phi, the blocks' stress
     { const int nt = std::max(1, std::min(nThreads(), 64)); parfor(nt, [&, pp, p4](int a, int b) { for (int w = a; w < b; w++) { double e = 0; for (int o = 0; o < 5; o++) { const int off = o == 0 ? m.oPsi : o == 1 ? m.oTau : o == 2 ? m.oSig : o == 3 ? m.oPhi : m.oRock, n = o < 3 ? N : o == 3 ? m.oRock - m.oPhi : m.size - m.oRock;
           for (int i = (int)((long)n*w/nt); i < (int)((long)n*(w + 1)/nt); i++) { const int j = off + i; const double q = fabs(h*(-5*p1[j]/72 + p2[j]/12 + p3[j]/9 - p4[j]/8))/(o == 0 ? es : o >= 3 ? 10. : m.sig0[i]); if (!(q <= e)) e = q; } } pp[w] = e; } }); }
+    if (m.anyOblique) { double e = 0; for (int i = 0; i < N; i++) { const int j = m.oTau2 + i; const double q = fabs(h*(-5*p1[j]/72 + p2[j]/12 + p3[j]/9 - p4[j]/8))/m.sig0[i]; if (!(q <= e)) e = q; } part[0] = !(e <= part[0]) ? e : part[0]; }
     double er = 0; for (double q : part) if (!(q <= er)) er = q;
     er /= tol; if (!(er == er) || std::isinf(er)) er = 1e6;
     if (er > 1) { rejected++; h *= std::max(.2, .9*pow(er, -1/3.)); if (h < 1e-9) die("time step too small"); continue; }
@@ -269,16 +296,18 @@ int main(int argc, char **argv)
     // events and series (V, Vc are those of the last stage, at the new time)
     bool line = t - tSeries >= every; std::vector<double> vmax(nf, 0.);
     for (int k = 0; k < nf; k++) { const Fault &g = m.f[k]; int at = g.first; for (int i = g.first; i < g.first + g.cells(); i++) if (m.V[i] > m.V[at]) at = i; vmax[k] = m.V[at]; Event &e = ev[k];
-      if (!e.on && vmax[k] > vOn) { e.on = true; e.t0 = t; e.peak = 0; e.cell = at; e.slip0.assign(y.begin() + m.oSlip, y.begin() + m.oSlip + N); tauOn[k].assign(y.begin() + m.oTau, y.begin() + m.oTau + N); sigOn[k].assign(y.begin() + m.oSig, y.begin() + m.oSig + N); line = true; }
-      if (e.on) { e.peak = std::max(e.peak, vmax[k]); if (vmax[k] < vOff) { e.on = false; line = true; double M0 = 0, A = 0, As = 0, big = 0, dt = 0, ds = 0; int lo = g.nx, hi = -1; std::vector<float> s(g.cells());
-          for (int i = 0; i < g.cells(); i++) { const int c = g.first + i; const double q = y[m.oSlip + c] - e.slip0[c]; s[i] = (float)q; M0 += m.el.mu*1e9*m.area[c]*1e6*q; if (q > .1) { A += m.area[c]; As += m.area[c]*q; big = std::max(big, q); lo = std::min(lo, i % g.nx); hi = std::max(hi, i % g.nx); if (!tauOn[k].empty()) { dt += m.area[c]*(tauOn[k][c] - y[m.oTau + c]); ds += m.area[c]*(y[m.oSig + c] - sigOn[k][c]); } } }
-          if (A > 0) { events++; fprintf(fe, "%ld,%s,%.6f,%.2f,%.4f,%.2f,%.2f,%.4e,%.3f,%.1f,%.1f,%.3f,%.3f,%.3f,%.4f\n", events, g.name.c_str(), e.t0/YEAR, t - e.t0, e.peak, g.xs((e.cell - g.first) % g.nx), g.top + g.zc[(e.cell - g.first)/g.nx]*g.sd, M0, (log10(M0) - 9.05)/1.5, A, (hi - lo + 1)*g.dx, As/A, big, dt/A, ds/A); fflush(fe); fwrite(s.data(), 4, s.size(), fd); fflush(fd); } } } }
+      if (!e.on && vmax[k] > vOn) { e.on = true; e.t0 = t; e.peak = 0; e.cell = at; e.slip0.assign(y.begin() + m.oSlip, y.begin() + m.oSlip + N); if (m.anyOblique) e.up0.assign(y.begin() + m.oSlip2, y.begin() + m.oSlip2 + N); tauOn[k].assign(y.begin() + m.oTau, y.begin() + m.oTau + N); if (m.oblique[k]) for (int i = 0; i < N; i++) tauOn[k][i] = hypot(y[m.oTau + i], y[m.oTau2 + i]); sigOn[k].assign(y.begin() + m.oSig, y.begin() + m.oSig + N); line = true; }
+      if (e.on) { e.peak = std::max(e.peak, vmax[k]); if (vmax[k] < vOff) { e.on = false; line = true; double M0 = 0, A = 0, As = 0, big = 0, dt = 0, ds = 0, p1 = 0, p2 = 0; const bool two = m.oblique[k]; std::vector<float> up(m.anyOblique ? g.cells() : 0); int lo = g.nx, hi = -1; std::vector<float> s(g.cells());
+          for (int i = 0; i < g.cells(); i++) { const int c = g.first + i; const double along = y[m.oSlip + c] - e.slip0[c], dip = two ? y[m.oSlip2 + c] - e.up0[c] : 0, q = two ? hypot(along, dip) : along; s[i] = (float)along; if (two) up[i] = (float)dip; p1 += m.area[c]*along; p2 += m.area[c]*dip; M0 += m.el.mu*1e9*m.area[c]*1e6*q; if (q > .1) { A += m.area[c]; As += m.area[c]*q; big = std::max(big, q); lo = std::min(lo, i % g.nx); hi = std::max(hi, i % g.nx); if (!tauOn[k].empty()) { dt += m.area[c]*(tauOn[k][c] - (two ? hypot(y[m.oTau + c], y[m.oTau2 + c]) : y[m.oTau + c])); ds += m.area[c]*(y[m.oSig + c] - sigOn[k][c]); } } }
+          if (A > 0) { events++; fprintf(fe, "%ld,%s,%.6f,%.2f,%.4f,%.2f,%.2f,%.4e,%.3f,%.1f,%.1f,%.3f,%.3f,%.3f,%.4f", events, g.name.c_str(), e.t0/YEAR, t - e.t0, e.peak, g.xs((e.cell - g.first) % g.nx), g.top + g.zc[(e.cell - g.first)/g.nx]*g.sd, M0, (log10(M0) - 9.05)/1.5, A, (hi - lo + 1)*g.dx, As/A, big, dt/A, ds/A); if (m.anyOblique) fprintf(fe, ",%.1f", atan2(p2, p1)*180/M_PI); fprintf(fe, "\n"); fflush(fe); fwrite(s.data(), 4, s.size(), fd); fflush(fd); if (fu) { fwrite(up.data(), 4, up.size(), fu); fflush(fu); } } } } }
     if (line) { tSeries = t; fprintf(fs, "%ld,%.9f", step, t/YEAR);
       for (int k = 0; k < nf; k++) { const Fault &g = m.f[k]; double pot = 0, s10 = 0, w10 = 0, rt = 0, wr = 0, ta = 0, si = 0, w = 0; for (int r = 0; r < g.nz; r++) { const double z = g.top + g.zc[r]*g.sd; for (int i = 0; i < g.nx; i++) { const int c = g.first + r*g.nx + i; const double A = m.area[c]; pot += A*1e6*(m.V[c] + m.Vc[c]); if (z > 9 && z < 11) { s10 += A*y[m.oSlip + c]; w10 += A; } if (z > 24 && z < 26) { rt += A*(m.V[c] + m.Vc[c]); wr += A; } if (z > 2 && z < 18) { ta += A*y[m.oTau + c]; si += A*y[m.oSig + c]; w += A; } } }
-        fprintf(fs, ",%.4e,%.4e,%.5f,%.4e,%.5f,%.5f,%.5f", vmax[k], pot, w10 > 0 ? s10/w10 : 0, wr > 0 ? rt/wr : 0, w > 0 ? ta/w : 0, w > 0 ? si/w : 0, y[m.oExt + 2*m.nRows + k]); } fprintf(fs, "\n"); if (step % 200 == 0) fflush(fs); }
+        fprintf(fs, ",%.4e,%.4e,%.5f,%.4e,%.5f,%.5f,%.5f", vmax[k], pot, w10 > 0 ? s10/w10 : 0, wr > 0 ? rt/wr : 0, w > 0 ? ta/w : 0, w > 0 ? si/w : 0, y[m.oExt + 2*m.nRows + k]); }
+      for (int k = 0; k < nf; k++) if (m.oblique[k]) { const Fault &g = m.f[k]; double u = 0, wu = 0, ta = 0, w = 0; for (int c = 0; c < g.cells(); c++) { const double z = g.top + g.zc[c/g.nx]*g.sd, A = m.area[g.first + c]; if (z > 9 && z < 11) { u += A*y[m.oSlip2 + g.first + c]; wu += A; } if (z > 2 && z < 18) { ta += A*y[m.oTau2 + g.first + c]; w += A; } } fprintf(fs, ",%.5f,%.5f", wu > 0 ? u/wu : 0, w > 0 ? ta/w : 0); }
+      fprintf(fs, "\n"); if (step % 200 == 0) fflush(fs); }
     if (step % 1000 == 0) { printf("%ld: %.4f yr, dt %.3e s, V", step, t/YEAR, h); for (double v : vmax) printf(" %.2e", v); printf("\n"); fflush(stdout); fflush(fs); }
     if (step % chk == 0) { fflush(fs); checkpoint(); }
   }
-  fclose(fe); fclose(fs); fclose(fd); checkpoint(); printf("%s at step %ld, %.4f yr: %ld rejected steps, %ld evaluations, %ld events\n", stopSignal ? "STOPPED by a signal" : "finished", step, t/YEAR, rejected, m.evaluations, events);
+  fclose(fe); fclose(fs); fclose(fd); if (fu) fclose(fu); checkpoint(); printf("%s at step %ld, %.4f yr: %ld rejected steps, %ld evaluations, %ld events\n", stopSignal ? "STOPPED by a signal" : "finished", step, t/YEAR, rejected, m.evaluations, events);
   return stopSignal ? 128 + stopSignal : 0;
 }

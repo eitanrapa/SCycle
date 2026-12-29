@@ -1,6 +1,6 @@
 # planar3d
 
-Earthquake cycles in 3D on faults of any strike: flat ones of any dip, bent vertical ones, and ones that join or branch. SCycle solves the antiplane problem, in which nothing
+Earthquake cycles in 3D on faults of any strike: flat ones of any dip, bent vertical ones, and ones that join or branch; slip along strike, or in any direction. SCycle solves the antiplane problem, in which nothing
 varies along strike and all faults share one strike; this program is for faults at an angle. It takes over SCycle's friction, the
 creep law of its weak roots and its fabric and cohesion laws. The rock around the faults is elastic, or, in coarse blocks, flows by SCycle's creep law
 as well (`--flow`).
@@ -86,6 +86,21 @@ Fields: `ze` (edges of the rows, km down dip, nz + 1 values), `a`, `b`, `Dc`, `s
 the cell's temperature), `band` (0 to 1: how much of the weakening applies), `creep` (coefficient of further creep, m/s/MPa^n), `Cmax`, `cohesion`; `trace` for a bent fault:
 x, y (km) and strike (degrees) of the middle of each of its nx columns.
 
+## Slip up and down dip
+
+`<fault>_slip = oblique` (make_input.py several `--oblique`, `--dips`) lets a fault slip in any direction: friction acts on the size of the shear stress and slips along it. Up-dip slip of a dipping fault changes its own normal stress, and the
+plates that a fault at an angle squeezes drive thrusts. The stress operators are in `oblique.hpp`. Checked against the SCEC benchmark BP3-QD (dipping faults, plane strain; `make_input.py bp3`), whose earthquakes come in turns of unlike size.
+
+With oblique slip `events.csv` has the rake as its last column (degrees; 0 right-lateral, 90 thrust), `event_updip.f32` the up-dip slip of each event beside `event_slip.f32`, and `series.csv` two more columns per such fault at the end of its
+lines: up-dip slip at 10 km and mean shear stress along dip. Moment, slip and stress drop are sizes.
+
+| key | meaning (default) |
+|---|---|
+| `<fault>_slip` | `strike` or `oblique` (`strike`) |
+| `rake` | direction of the loading with `loading = backslip` (degrees, 0) |
+
+Field: `tau2`, the shear stress along dip at the start (> 0 drives thrusting; 0).
+
 ## Rock that flows
 
 ```bash
@@ -121,5 +136,6 @@ normal stress, holds the fault back and drives one turned the other way. It woul
 - Without `--flow` the rock is elastic: no flow around the roots and no mantle. In SCycle's runs the motion that spreads out in a weak mantle loads the quiet fault;
   here it cannot, which favours one fault keeping all the slip. With `--flow` no fabric or heat in the blocks, and the crust above 21 km is elastic.
 - Bent faults are chains of flat vertical strips; a fault that is bent and dips would need triangles. The first cells of a branch should be at least half a cell from the fault it leaves.
-- Slip along strike only; quasi-dynamic; no heat, no pore pressure.
+- Quasi-dynamic; no heat, no pore pressure. No gravity, so nothing holds back the uplift by a thrust.
+- With flowing rock the steady flow under a fault is that of its slip along strike; the up-dip part goes on below it as a plane, as in elastic rock.
 - The cells must resolve the rupture front: compare a run with one of half the cell size before trusting it.
