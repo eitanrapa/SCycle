@@ -7,25 +7,31 @@
         --fading-base), --distance km apart in the middle and with strikes --angle degrees apart, half on each side of the plate motion.
         --law null | fab10 | k2 | k5: no evolving strength; fabric with a 30-yr memory; with a 300-yr memory; that and healing cohesion.
         --two-d: parallel faults of one cell 100,000 km long along strike, the 2D problem that test_2d solves independently.
+  several   any number of such faults, named A, B, C, ...: --offsets across the plate motion (km), and in the same order --strikes, --lengths and --along (or one value for all).
 
 The last --end-taper km at both ends of each fault strengthen with slip rate and creep, so that ruptures stop inside; --barrier puts such a stretch in the middle as well. The depth grid is uniform (--dz) down to
 --zfine km and grows by --growth per row below.
 
-  python3 planar3d/make_input.py two --out data/planar3d/a15 --angle 15; planar3d/planar3d data/planar3d/a15/run.in
+  python3 planar3d/make_input.py two --out data/planar3d/a15 --angle 15; planar3d/bin/planar3d data/planar3d/a15/run.in
+  python3 planar3d/make_input.py several --offsets -30 -10 10 30 --law k5 --exterior 1 --out data/planar3d/four
 """
 import argparse, os
 import numpy as np
 
 p = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__)
-p.add_argument('case', choices=['bp5', 'two'])
+p.add_argument('case', choices=['bp5', 'two', 'several'])
 p.add_argument('--out', required=True, help='run directory')
-p.add_argument('--dx', type=float, default=None, help='cell size along strike (km; default 1 for bp5, 0.4 for two)')
+p.add_argument('--dx', type=float, default=None, help='cell size along strike (km; default 1 for bp5, 0.4 otherwise)')
 p.add_argument('--dz', type=float, default=None, help='cell size in depth, down to --zfine (km; default --dx)')
 p.add_argument('--years', type=float, default=None)
 p.add_argument('--threads', type=int, default=1)
-p.add_argument('--angle', type=float, default=15.0, help='between the strikes (degrees)')
-p.add_argument('--distance', type=float, default=20.0, help='between the middles of the two faults (km)')
+p.add_argument('--angle', type=float, default=15.0, help='two: between the strikes (degrees)')
+p.add_argument('--distance', type=float, default=20.0, help='two: between the middles of the faults (km)')
 p.add_argument('--length', type=float, default=120.0, help='of each fault (km)')
+p.add_argument('--offsets', type=float, nargs='+', metavar='Y', help='several: the middle of each fault across the plate motion (km)')
+p.add_argument('--strikes', type=float, nargs='+', default=[0.0], metavar='DEG', help='several: counterclockwise from the plate motion (degrees)')
+p.add_argument('--lengths', type=float, nargs='+', metavar='KM', help='several: instead of --length')
+p.add_argument('--along', type=float, nargs='+', default=[0.0], metavar='X', help='several: the middle of each fault along the plate motion (km)')
 p.add_argument('--end-taper', type=float, default=10.0)
 p.add_argument('--barrier', type=float, default=0.0, help='width (km) of a stretch in the middle of each fault that strengthens with slip rate like the ends, so that ruptures can stop there and the fault breaks in pieces')
 p.add_argument('--bottom', type=float, default=60.0, help='of the roots (km)')
@@ -37,12 +43,19 @@ p.add_argument('--weak-bottom', type=float, default=30.0, help='bottom of the we
 p.add_argument('--mantle-visc', type=float, default=1.0, help='rock below 38 km this many times more viscous at the same strain rate')
 p.add_argument('--relax', type=float, default=1000.0, help='relaxation time of the normal stress (yr; 0: never)')
 p.add_argument('--exterior', type=float, default=100.0, help='time constant with which each fault, beyond its ends and below, follows its own slip (yr)')
-p.add_argument('--trigger', choices=['A', 'B', 'none'], default='A', help='fault that breaks first')
+p.add_argument('--trigger', default='A', help='name of the fault that breaks first, or none')
 p.add_argument('--two-d', action='store_true')
 p.add_argument('--single', action='store_true', help='only fault A, along the plate motion')
 p.add_argument('--set', action='append', default=[], metavar='KEY=VALUE', help='append an input line')
 q = p.parse_args()
 if q.two_d or q.single: q.angle = 0.0   # nothing varies along strike: the faults must be parallel
+if q.case == 'several':
+    if not q.offsets or len(q.offsets) > 26 or q.single: p.error('several needs --offsets, one for each of up to 26 faults, and no --single')
+    each = lambda v, what: v*len(q.offsets) if len(v) == 1 else v if len(v) == len(q.offsets) else p.error('%s: one value, or one for each of the %d faults' % (what, len(q.offsets)))
+    if q.two_d and (any(q.strikes) or any(q.along) or q.lengths): p.error('--two-d: endless parallel faults, no --strikes, --along or --lengths')
+    faults = list(zip('ABCDEFGHIJKLMNOPQRSTUVWXYZ', each(q.along, '--along'), q.offsets, each(q.strikes, '--strikes'), each(q.lengths or [q.length], '--lengths')))
+else: faults = [('A', 0., 0., 0., q.length)] if q.single else [('A', 0., -.5*q.distance, -.5*q.angle, q.length), ('B', 0., .5*q.distance, .5*q.angle, q.length)]
+if q.trigger not in [f[0] for f in faults] + ['none']: p.error('--trigger: %s, or none' % ', '.join(f[0] for f in faults))
 
 fields = os.path.join(q.out, 'fields'); os.makedirs(fields, exist_ok=True); lines = []
 def put(fault, name, v, shape): np.broadcast_to(np.asarray(v, dtype='<f8'), shape).astype('<f8').tofile(os.path.join(fields, '%s_%s.f64' % (fault, name)))
@@ -60,18 +73,22 @@ if q.case == 'bp5':
 else:
     dx = q.dx or 0.4; dz = q.dz or dx; ze = list(dz*np.arange(int(round(q.zfine/dz)) + 1)); h = dz
     while ze[-1] < q.bottom - 1e-9: h *= q.growth; ze.append(q.bottom if ze[-1] + 1.6*h > q.bottom else ze[-1] + h)
-    ze = np.array(ze); z = .5*(ze[1:] + ze[:-1])[:, None]; nz = z.size; nx = 1 if q.two_d else int(round(q.length/dx)); L = 1e5 if q.two_d else nx*dx; dx = L/nx; x = (np.arange(nx) + .5 - .5*nx)*dx; s = (nz, nx)
+    ze = np.array(ze); z = .5*(ze[1:] + ze[:-1])[:, None]; nz = z.size; dx = 1e5 if q.two_d else dx; count = lambda length: 1 if q.two_d else int(round(length/dx)); nx = count(faults[0][4])
     ramp = lambda u: .5*(1 - np.cos(np.pi*np.clip(u, 0, 1)))
     a = np.interp(z, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]); b = np.interp(z, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])
-    end = 0 if q.two_d else ramp((np.abs(x) - (.5*L - q.end_taper))/(.5*q.end_taper)); end = np.maximum(end, ramp((.5*q.barrier + 2.5 - np.abs(x))/2.5)) if q.barrier > 0 and not q.two_d else end; a = a + end*np.maximum(b + .015 - a, 0); a, b = np.broadcast_to(a, s), np.broadcast_to(b, s)
+    a0, b0 = a, b
     T = np.interp(z, [0, 50, 500], [283.15, 1488.15, 1623.15]); creepA = 1585*np.exp(-41570/T)*q.mantle_visc**(-3*ramp((z - 33)/5)); band = ramp((z - 13)/3)*ramp((q.weak_bottom + .5 - z)/.5)
-    psi = f0 - b*np.log(Vp/v0); tau = (friction(a, 50., Vp, psi)**-4. + (3e-17/(1585*np.exp(-41570/T)))**(-4/3.))**-.25   # what the weaker of friction and the unweakened rock carries
-    for name, y0, st in (('A', 0., 0.),) if q.single else (('A', -.5*q.distance, -.5*q.angle), ('B', .5*q.distance, .5*q.angle)):
+    for name, x0, y0, st, length in faults:
+        n1 = count(length); L = n1*dx; x = (np.arange(n1) + .5 - .5*n1)*dx; s = (nz, n1)
+        end = 0 if q.two_d else ramp((np.abs(x) - (.5*L - q.end_taper))/(.5*q.end_taper)); end = np.maximum(end, ramp((.5*q.barrier + 2.5 - np.abs(x))/2.5)) if q.barrier > 0 and not q.two_d else end
+        a, b = np.broadcast_to(a0 + end*np.maximum(b0 + .015 - a0, 0), s), np.broadcast_to(b0, s)
+        psi = f0 - b*np.log(Vp/v0); tau = (friction(a, 50., Vp, psi)**-4. + (3e-17/(1585*np.exp(-41570/T)))**(-4/3.))**-.25   # what the weaker of friction and the unweakened rock carries
         w = np.exp(-((z - 8)/(1.5 if q.two_d else 2.))**2 - (0 if q.two_d else ((x + .25*L)/5)**2)) if q.trigger == name else 0*z
         for n, v in (('a', a), ('b', b), ('Dc', q.Dc), ('sN', 50.), ('tau', tau), ('psi', psi - a*w*np.log(1e-6/Vp)), ('creepA', creepA), ('band', band), ('creep', 20e3*creepA)): put(name, n, v, s)   # creep: rock 20 km wide per fault
         if q.law == 'k5': put(name, 'Cmax', np.interp(z, [0, 11, 12, 500], [5, 5, 0, 0]), s)
-        put(name, 'ze', ze, (nz + 1,)); lines += ['%s_y0 = %.12g' % (name, y0), '%s_strike = %.12g' % (name, st)]
-    lines = (['# one fault; law %s' % q.law, 'faults = A'] if q.single else ['# two faults, strikes %g deg apart, %g km in the middle; law %s' % (q.angle, q.distance, q.law), 'faults = A B']) + lines + ['nx = %d' % nx, 'nz = %d' % nz, 'dx = %.12g' % dx, 'loading = plates', 'plateRate = %g' % Vp, 'plateWidth = 200',
+        put(name, 'ze', ze, (nz + 1,)); lines += ['%s_y0 = %.12g' % (name, y0), '%s_strike = %.12g' % (name, st)] + (['%s_x0 = %.12g' % (name, x0)] if x0 else []) + (['%s_nx = %d' % (name, n1)] if n1 != nx else [])
+    lines = (['# one fault; law %s' % q.law, 'faults = A'] if q.single else ['# %d faults; law %s' % (len(faults), q.law), 'faults = ' + ' '.join(f[0] for f in faults)] if q.case == 'several'
+              else ['# two faults, strikes %g deg apart, %g km in the middle; law %s' % (q.angle, q.distance, q.law), 'faults = A B']) + lines + ['nx = %d' % nx, 'nz = %d' % nz, 'dx = %.12g' % dx, 'loading = plates', 'plateRate = %g' % Vp, 'plateWidth = 200',
               'exteriorTime = %g' % q.exterior, 'relaxNormal = %g' % q.relax, 'maxTime = %g' % (q.years or 3000), 'bandWidth = 2', 'bandTaper = 0.5', 'bandFactor = 1000']
     if q.law != 'null': lines += ['fabric_beta = 10', 'fabric_gammaF = %s' % ('9.45e-4' if q.law == 'fab10' else '2.3625e-3'), 'fabric_tauC = %s' % ('9.45e8' if q.law == 'fab10' else '9.45e9'), 'fabric_averageWidth = 0.1']
     if q.law == 'k5': lines += ['cohesion_tauHeal = 3.15e10', 'cohesion_Dheal = 1']
@@ -79,4 +96,4 @@ lines += ['fields = %s' % fields, 'outputDir = %s' % q.out, 'threads = %d' % q.t
 for kv in q.set:
     k, v = kv.split('=', 1); lines = [l for l in lines if l.split(' = ')[0] != k.strip()] + ['%s = %s' % (k.strip(), v.strip())]
 open(os.path.join(q.out, 'run.in'), 'w').write('\n'.join(lines) + '\n')
-print('wrote %s/run.in: %d x %d cells per fault, %.3g km along strike, %.3g to %.3g km in depth' % (q.out, nx, nz, dx, np.diff(ze).min(), np.diff(ze).max()))
+print('wrote %s/run.in: %s x %d cells per fault, %.3g km along strike, %.3g to %.3g km in depth' % (q.out, nx if q.case == 'bp5' else ', '.join(sorted({str(count(f[4])) for f in faults})), nz, dx, np.diff(ze).min(), np.diff(ze).max()))

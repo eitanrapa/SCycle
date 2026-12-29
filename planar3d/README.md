@@ -16,7 +16,7 @@ planar3d/run_tests.sh       # about a minute; needs Python with numpy (PYTHON=..
 ```
 
 The tests cover the half-space dislocation solution, the fast stress operators against direct sums, the 2D limit against an
-independent program (`test_2d.cpp`) for three sets of laws, the SCEC benchmark BP5-QD against its published results, restarts, and the
+independent program (`test_2d.cpp`) for three sets of laws and for four faults, the SCEC benchmark BP5-QD against its published results, restarts, and the
 stress that an earthquake puts on the other fault.
 
 ## Run
@@ -26,7 +26,13 @@ python3 planar3d/make_input.py two --angle 15 --law k5 --years 4000 --out data/p
 planar3d/bin/planar3d data/planar3d/k5_a15/run.in
 ```
 
-`make_input.py --help` lists the options. A run writes a checkpoint every 5000 steps and when it is stopped with Ctrl-C or SIGTERM;
+`make_input.py --help` lists the options. For more than two faults, `several` takes the place of each across the plate motion (km) and its strike:
+
+```bash
+python3 planar3d/make_input.py several --offsets -30 -10 10 30 --strikes 0 5 5 0 --law k5 --exterior 1 --years 4000 --out data/planar3d/four
+```
+
+The time per step grows about in proportion to the number of faults. A run writes a checkpoint every 5000 steps and when it is stopped with Ctrl-C or SIGTERM;
 starting it again goes on from there, bit for bit. To start afresh, delete `checkpoint.bin`.
 
 | output | content |
