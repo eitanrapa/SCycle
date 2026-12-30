@@ -57,6 +57,7 @@ p.add_argument('--snapshots', nargs='+', type=float, default=[], metavar='YR', h
 p.add_argument('--flow-grid', type=float, nargs=4, default=None, metavar=('NX', 'NY', 'DX', 'DY'), help='blocks along and across the plate motion and their size (km; default 16 x 32 over 200 km across and 40 km more than the faults at each end)')
 p.add_argument('--relax', type=float, default=1000.0, help='relaxation time of the normal stress (yr; 0: never)')
 p.add_argument('--normal-stress', type=float, default=50.0, help='on the faults at the start (MPa); it sets the stress drop of the earthquakes. Not for the benchmarks')
+p.add_argument('--lock-scale', type=float, default=1.0, help='the laws of friction, the healing and the top of the root lie this many times deeper (1: friction strengthens below 12 km)')
 p.add_argument('--b-scale', type=float, default=1.0, help='b times this, and a less by as much, so that a - b and with it the stress drop stay: less energy to tear the fault (with --Dc times this too: by its square), as real ruptures need')
 p.add_argument('--healing', type=float, default=5.0, help='law k5: what the cohesion heals to in the end (MPa)')
 p.add_argument('--strength', type=float, default=0.0, help='the crust bears this much (MPa) of the push across the plates and of changes of normal stress, and yields, with --relax as its time, only beyond it (0: always)')
@@ -118,10 +119,10 @@ else:
     while ze[-1] < q.bottom - 1e-9: h *= q.growth; ze.append(q.bottom if ze[-1] + 1.6*h > q.bottom else ze[-1] + h)
     ze = np.array(ze); z = .5*(ze[1:] + ze[:-1])[:, None]; nz = z.size; dx = 1e5 if q.two_d else dx; count = lambda length: 1 if q.two_d else int(round(length/dx)); nx = count(faults[0][4])
     ramp = lambda u: .5*(1 - np.cos(np.pi*np.clip(u, 0, 1)))
-    a = np.interp(z, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]); b = np.interp(z, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])
+    zl = z/q.lock_scale; a = np.interp(zl, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]); b = np.interp(zl, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])
     a, b = np.maximum(a - (1 - q.b_scale)*b, .002), q.b_scale*b
     a0, b0 = a, b
-    T = np.interp(z, [0, 50, 500], [283.15, 1488.15, 1623.15]); creepA = 1585*np.exp(-41570/T)*q.mantle_visc**(-3*ramp((z - 33)/5)); band = ramp((z - 13)/3)*ramp((q.weak_bottom + .5 - z)/.5)
+    T = np.interp(z, [0, 50, 500], [283.15, 1488.15, 1623.15]); creepA = 1585*np.exp(-41570/T)*q.mantle_visc**(-3*ramp((z - 33)/5)); band = ramp((zl - 13)/3)*ramp((q.weak_bottom + .5 - z)/.5)
     curves = {n: curve([float(v) for v in t], dx, q.round) for n, t in traces.items()}; columns, apart = {n: c[0] for n, c in curves.items()}, {n: c[1] for n, c in curves.items()}
     for n1, n2 in q.through:
         t = [[float(v) for v in traces[n]] for n in (n1, n2)]; c, h = curve(t[0] + t[1][2:], dx, q.round); k = len(columns[n1]); columns[n1], columns[n2] = c[:k], c[k:]; apart[n1] = apart[n2] = h
@@ -139,7 +140,7 @@ else:
         psi = f0 - b*np.log(Vp/v0); tau = (friction(a, q.normal_stress, Vp, psi)**-4. + (3e-17/(1585*np.exp(-41570/T)))**(-4/3.))**-.25   # what the weaker of friction and the unweakened rock carries
         w = np.exp(-((z - 8)/(1.5 if q.two_d else 2.))**2 - (0 if q.two_d else ((x + .25*L)/5)**2)) if q.trigger == name else 0*z
         for n, v in (('a', a), ('b', b), ('Dc', q.Dc), ('sN', q.normal_stress), ('tau', tau), ('psi', psi - a*w*np.log(1e-6/Vp)), ('creepA', creepA), ('band', band), ('creep', 0*creepA if q.flow else 20e3*creepA)): put(name, n, v, s)   # creep: rock 20 km wide per fault
-        if q.law == 'k5': put(name, 'Cmax', np.interp(z, [0, 11, 12, 500], [q.healing, q.healing, 0, 0])*(1 - weak), s)
+        if q.law == 'k5': put(name, 'Cmax', np.interp(zl, [0, 11, 12, 500], [q.healing, q.healing, 0, 0])*(1 - weak), s)
         put(name, 'ze', ze/np.sin(np.radians(dips.get(name, 90.0))), (nz + 1,))   # down dip; its rows lie at the same depths as those of the other faults
         lines += ['%s_y0 = %.12g' % (name, y0), '%s_strike = %.12g' % (name, st)] + (['%s_x0 = %.12g' % (name, x0)] if x0 else []) + (['%s_nx = %d' % (name, n1)] if n1 != nx else []) + (['%s_joined = %s' % (name, joined[name])] if name in joined else []) \
             + (['%s_dip = %.12g' % (name, dips[name])] if dips.get(name, 90) != 90 else []) + (['%s_slip = oblique' % name] if name in q.oblique else [])
