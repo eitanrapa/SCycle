@@ -41,6 +41,8 @@ A bent fault is given by points, a junction by the ends that meet there:
 python3 planar3d/make_input.py several --offsets 0 0 --trace A -60 0 0 0 60 -20 --trace B 2 0.3 50 30 --joined B:left --law k5 --exterior 1 --flow --out data/planar3d/branch
 ```
 
+**Stretches that creep.** `--creep A 30 60 3` makes the fault A strengthen with slip rate (a - b = 0.005, or a fifth number) and keeps it from healing between 30 and 60 km from its left end and above 3 km depth, so that this patch creeps between earthquakes and slips little in them. The option can be given more than once.
+
 **Two different sides.** `--left-viscosity 3 A B` (with `--flow`) gives the rock on the left of the faults A and B (y > 0 for a strike of 0) three times the viscosity of that on the right at the same strain rate; the faults have to follow one another and make one boundary. The steady flow under them then lies almost
 all on the weaker side (n = 3: 1 part in 28 on the stronger). Elastic stiffness stays the same on both sides.
 
