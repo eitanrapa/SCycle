@@ -44,7 +44,10 @@ python3 planar3d/make_input.py several --offsets 0 0 --trace A -60 0 0 0 60 -20 
 **Stretches that creep.** `--creep A 30 60 3` makes the fault A strengthen with slip rate (a - b = 0.005, or a fifth number) and keeps it from healing between 30 and 60 km from its left end and above 3 km depth, so that this patch creeps between earthquakes and slips little in them. The option can be given more than once.
 
 **Two different sides.** `--left-viscosity 3 A B` (with `--flow`) gives the rock on the left of the faults A and B (y > 0 for a strike of 0) three times the viscosity of that on the right at the same strain rate; the faults have to follow one another and make one boundary. The steady flow under them then lies almost
-all on the weaker side (n = 3: 1 part in 28 on the stronger). Elastic stiffness stays the same on both sides.
+all on the weaker side (n = 3: 1 part in 28 on the stronger).
+`--left-stiffness 1.2 A B` gives the rock on their left 1.2 times the rigidity. Of what that does, only the change of clamping is computed: slip that varies along strike then loads the normal stress in proportion to its gradient (0.21 MPa for a metre of slip that varies
+over 40 km between rocks of 37.5 and 25 GPa), so that a rupture that runs the way the softer side moves unclamps the fault ahead of it, and one that runs the other way clamps it. The formula is that of two half-planes, exact for a straight vertical fault that slips evenly with depth;
+the small change of the shear stress is left out, and so is the part that grows with the speed of a rupture, which needs waves.
 
 **Motion of the surface.** `--snapshots 0.1 0.5 1 2 5` writes all slip and the flow of the rock at these times (yr) to `snapshots.bin`. `surface_motion.py` turns them into the motion of points at the surface with the Green's functions of [slipsolve](https://github.com/eitanrapa/SlipSolve-Python), for a half-space or
 for the layered crust of a set of its tables, apart for the faults and for the rock: `PYTHONPATH=SLIPSOLVE python3 planar3d/surface_motion.py RUN --points FILE --out OUT.npz [--tables TABLES.npz] [--turned]`. The stresses inside the run stay those of a uniform half-space.
@@ -91,6 +94,7 @@ published: the first unclamped the part of the Çardak fault where the second be
 | `relaxNormal` | time constant with which the normal stress returns to its initial value, and with which the stress across the plates relaxes (years, 1000; 0: never) |
 | `leastNormalStress` | a fault does not open: friction has at least this share of its normal stress at the start (0.05) |
 | `relaxBends` | time constant with which the shear stress from the even slip of bent and joined faults relaxes (years, 0: never; `make_input.py` sets 100 for them). `A_goesOn = B`: the slip of A goes on along B where they are joined. Not with oblique slip |
+| `stiffnessRatio` | rigidity of the rock on the left of the faults named in `rock_boundary` over that on their right: only what it does to the clamping (1) |
 | `crustStrength` | the crust yields, with that time constant, only for what these stresses exceed (MPa, 0) |
 | `creepN`, `bandWidth`, `bandTaper`, `bandFactor`, `bandPoints` | the root: exponent, width and edge (km), weakening of the prefactor, points across half of it (3, 2, 0.5, 1000, 30) |
 | `fabric_beta`, `fabric_gammaF`, `fabric_tauC`, `fabric_averageWidth` | the fabric law of SCycle (off; seconds, km) |
@@ -131,6 +135,7 @@ A run with flowing rock takes about twice as long per step.
 |---|---|
 | `rock_nx`, `rock_ny`, `rock_dx`, `rock_dy`, `rock_x0`, `rock_y0` | blocks along and across the plate motion, their size and the middle of the grid (km; 0: elastic rock) |
 | `rock_n`, `rock_patch`, `rock_tolerance` | exponent of the creep law (3); size of the patches of a fault that act on the blocks (1.5 km); error allowed in that (0.1 of the typical value) |
+| `rock_leftViscosity`, `rock_boundary` | the rock on the left of the faults named in `rock_boundary` has this many times the viscosity at the same strain rate (1) |
 
 Fields: `rock_ze` (depths between the rows), and at the depths `rock_z`: `rock_A` (strain rate = A stress^n, engineering shear strain, MPa) and `rock_tau` (shear stress at the start). `pattern_<fault>.f64` in the run's
 directory has the steady flow of each fault, per m of slip: components xx, yy, zz, xy, xz, yz (z up; shear doubled) of all blocks.

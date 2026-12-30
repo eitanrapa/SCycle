@@ -11,17 +11,18 @@
 #   12 a number that is none in the state stops a run with a message,
 #   13 even slip strains nothing on a straight fault and holds back a bent one as plane strain says; with that stress relaxing the bent fault keeps up with the plates, and the cells of a tall row that move as one stay together,
 #   14 rock of three times the viscosity on one side of a fault: how the steady flow below the fault divides between the sides, and that the rock of a run follows,
-#   15 a stretch of a fault that creeps
+#   15 a stretch of a fault that creeps, 16 rock of another rigidity on one side: the clamping that slip causes, against the solution for two half-planes, on one fault and across a joint
 # surface_motion.py needs slipsolve and has its own test, test_surface_motion.py
 set -u
 here=$(cd "$(dirname "$0")" && pwd); work=${1:-$(mktemp -d)}; py=${PYTHON:-$HOME/venvs/scycle/bin/python}; export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1; bad=0
-make -s -C "$here" tests || exit 1; b=$here/bin; mkdir -p "$work"; rm -rf "$work"/{null,fab10,k5,four,flow,line,plain,bp3,free,bp5,whole,parts,stress,plates,strong,halves,none,bend,odd,sides,creep}
+make -s -C "$here" tests || exit 1; b=$here/bin; mkdir -p "$work"; rm -rf "$work"/{null,fab10,k5,four,flow,line,plain,bp3,free,bp5,whole,parts,stress,plates,strong,halves,none,bend,odd,sides,creep,stiff,stiff2}
 gen() { "$py" "$here/make_input.py" "$@" > /dev/null || exit 1; }
 for l in null fab10 k5; do gen two --two-d --dx 0.2 --Dc 0.02 --years 1200 --law $l --out "$work/$l"; done
 gen several --two-d --offsets -30 -10 10 30 --years 1000 --out "$work/four"; gen two --two-d --exterior 1 --years 900 --flow --set rock_patch=0.5 --out "$work/flow"; gen several --offsets 3 --strikes 0 --length 80 --dx 0.8 --Dc 0.03 --years 1 --exterior 1 --set maxSteps=900 --out "$work/plain"; gen several --offsets 3 --trace A -40 3 40 3 --dx 0.8 --Dc 0.03 --years 1 --exterior 1 --set maxSteps=900 --out "$work/line"; gen bp3 --dip 60 --dx 0.1 --years 640 --out "$work/bp3"; gen two --two-d --dx 0.2 --Dc 0.02 --years 1200 --law k5 --set A_slip=oblique --set B_slip=oblique --out "$work/free"
 gen several --offsets 0 --trace A -40 -10 0 0 40 -10 --round 10 --dx 2 --dz 4 --Dc 0.5 --years 1800 --exterior 1 --trigger none --out "$work/bend"; gen several --offsets 0 --trace A -40.9 0 40.9 0 --dx 4 --dz 4 --Dc 0.5 --years 1 --exterior 1 --trigger none --set maxSteps=1 --out "$work/odd"
 gen several --two-d --offsets 0 --dz 1 --Dc 0.2 --years 400 --exterior 1 --trigger none --flow --left-viscosity 3 A --snapshots 100 400 --out "$work/sides"
 gen several --offsets 0 --length 80 --dx 1 --dz 1 --Dc 0.05 --law k5 --years 120 --exterior 1 --trigger none --creep A 30 60 3 --snapshots 80 120 --out "$work/creep"
+gen several --offsets 0 --length 80 --dx 1 --dz 1 --Dc 0.1 --exterior 1 --left-stiffness 1.5 A --out "$work/stiff"; gen several --offsets 0 0 --trace A -40 0 0 0 --trace B 0 0 40 0 --through A B --joined A:right --joined B:left --dx 1 --dz 1 --Dc 0.1 --exterior 1 --left-stiffness 1.5 A B --out "$work/stiff2"
 gen bp5 --years 1000 --out "$work/bp5"; gen two --length 40 --dx 0.8 --Dc 0.08 --angle 15 --years 1 --out "$work/stress"; gen two --length 40 --dx 1.6 --Dc 0.16 --years 150 --relax 50 --out "$work/plates" --set A_strike=0 --set B_strike=35 --set seriesEvery=0.05; gen two --length 40 --dx 1.6 --Dc 0.16 --years 150 --relax 5 --strength 0.02 --out "$work/strong" --set A_strike=0 --set B_strike=35 --set seriesEvery=0.05; gen two --single --length 80 --dx 0.8 --Dc 0.08 --barrier 10 --exterior 0.02 --years 4 --out "$work/halves"; gen two --length 40 --dx 0.8 --Dc 0.08 --law k5 --angle 15 --years 60 --out "$work/whole"; gen two --length 40 --dx 0.8 --Dc 0.08 --law k5 --angle 15 --years 60 --out "$work/parts" --set maxSteps=700
 (for l in null fab10 k5 four; do "$b/planar3d" "$work/$l/run.in" > "$work/$l.log"; done; "$b/test_okada" > "$work/okada.log") &
 (for l in null fab10 k5 four; do "$b/test_2d" "$work/$l" > "$work/$l.ref"; done) &
@@ -86,6 +87,13 @@ all_ = (q[1, 1 + N + nE:] - q[0, 1 + N + nE:]).reshape(6, nz, ny)[3]*dy*1e3 + P*
 say(len(q) == 2 and abs(a/(F/(1 + F)) - 1) < 1e-3 and abs(a + c - 1) < .02 and all_[r][~left].sum() > 2*all_[r][left].sum() > 0, 'rock three times as viscous on the left: the steady flow puts %.1f %% there (%.1f), the rock of a run, still settling, %.0f %% from 100 to 400 yr (equal sides: 50)' % (100*a/(a + c), 100*F/(1 + F), 100*all_[r][left].sum()/all_[r].sum()))
 q = np.fromfile(w + '/creep/snapshots.bin'); N, nE, nF = map(int, q[:3]); q = q[4:].reshape(-1, 1 + N + nE + nF); v = (q[1, 1:1 + N] - q[0, 1:1 + N]).reshape(-1, 80)/40*1e3; a, c, d = v[0, 40:50].mean(), v[0, 15:22].mean(), v[5, 40:50].mean()
 say(a > 3*c and a > 1.5*d, 'a stretch that creeps above 3 km: %.1f mm/yr at the surface, %.1f at 5.5 km below it, %.1f at the surface of the fault beside it' % (a, d, c))
+def stress(n, slip): slip.astype(float).tofile('%s/%s/slip.f64' % (w, n)); subprocess.run([sys.argv[2] + '/planar3d', '%s/%s/run.in' % (w, n), 'stress', '%s/%s/slip.f64' % (w, n)], check=True, stdout=subprocess.DEVNULL); return np.fromfile('%s/%s/stress.f64' % (w, n)).reshape(2, -1)
+def half(mu, k, up, nu=.25):   # shear stress and tension at the edge y = 0 of a half-plane whose edge moves by (ux, uy) e^{ikx}, from the equations of equilibrium; up: +1 for y > 0
+    l = 2*mu*nu/(1 - 2*nu); L, P, s, I = l + 2*mu, l + mu, -k*up, 1j*k; M = np.array([[0, mu*s*s - L*k*k, 0, P*I*s], [0, P*I*s, 0, L*s*s - mu*k*k], [mu*s*s - L*k*k, 2*mu*s, P*I*s, P*I], [P*I*s, P*I, L*s*s - mu*k*k, 2*L*s]]); v = np.linalg.svd(M)[2].conj().T[:, -2:]
+    return np.array([mu*(s*v[0] + v[1] + I*v[2]), l*I*v[0] + L*(s*v[2] + v[3])])@np.linalg.inv(v[[0, 2]])
+k, m = 2*np.pi/40, (37.5, 25.); A, B = half(m[0], k, 1), half(m[1], k, -1); c = -(B@np.linalg.solve(A - B, -A[:, 0]))[1]; x = np.arange(80) - 39.5; p = (c*np.exp(1j*k*x)).real; nz = len(fld('stiff', 'ze', 1)) - 1; y = np.tile(np.cos(k*x), (nz, 1))
+e = [np.abs(q[:12] - p)[:, 1:-1].max()/np.abs(p).max() for q in (stress('stiff', y)[1].reshape(nz, 80), np.concatenate(stress('stiff2', np.r_[y[:, :40].ravel(), y[:, 40:].ravel()])[1].reshape(2, nz, 40), axis=1))]
+say(max(e) < .01, 'rock 1.5 times as rigid on the left: slip of a metre that varies over 40 km clamps by up to %.3f MPa, within %.1f %% of two half-planes; with a joint in the middle %.1f %%' % (np.abs(p).max(), 100*e[0], 100*e[1]))
 sys.exit(bad)
 PY
 [ $bad = 0 ] && echo "all tests passed ($work)" || echo "TESTS FAILED ($work)"; exit $bad

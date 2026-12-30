@@ -50,6 +50,7 @@ p.add_argument('--weak-bottom', type=float, default=30.0, help='bottom of the we
 p.add_argument('--mantle-visc', type=float, default=1.0, help='rock below 38 km this many times more viscous at the same strain rate')
 p.add_argument('--flow', action='store_true', help='rock that flows, instead of elastic rock with 20 km of creeping rock per fault in its own plane')
 p.add_argument('--flow-rows', type=float, nargs='+', default=[21, 25, 0, 36, 42, 50, 60, 75, 100], metavar='KM', help='depths between the rows of blocks; 0 stands for the bottom of the faults')
+p.add_argument('--left-stiffness', nargs='+', default=[], metavar=('R', 'NAME'), help='the rock on the left of these faults has R times the rigidity of that on the right; only its effect on the clamping of these faults')
 p.add_argument('--creep', action='append', nargs='+', default=[], metavar=('NAME', 'FROM'), help='several: NAME FROM TO DEPTH [AB]: between FROM and TO km from the left end of the fault and above DEPTH km it strengthens with slip rate (a - b = AB, 0.005) and does not heal, so that it creeps')
 p.add_argument('--left-viscosity', nargs='+', default=[], metavar=('F', 'NAME'), help='--flow: the rock on the left of these faults (y > 0 for a strike of 0) has F times the viscosity of that on the right at the same strain rate')
 p.add_argument('--snapshots', nargs='+', type=float, default=[], metavar='YR', help='times (yr) at which all slip and the flow of the rock are written to snapshots.bin, for the motion of the surface')
@@ -146,6 +147,10 @@ else:
               else ['# two faults, strikes %g deg apart, %g km in the middle; law %s' % (q.angle, q.distance, q.law), 'faults = A B']) + lines + ['nx = %d' % nx, 'nz = %d' % nz, 'dx = %.12g' % dx, 'loading = plates', 'plateRate = %g' % Vp, 'plateWidth = 200',
               'exteriorTime = %g' % q.exterior, 'relaxNormal = %g' % q.relax, 'maxTime = %g' % (q.years or 3000), 'bandWidth = 2', 'bandTaper = 0.5', 'bandFactor = 1000']
     if q.strength > 0: lines += ['crustStrength = %g' % q.strength]
+    if q.left_stiffness: lines += ['stiffnessRatio = %.12g' % float(q.left_stiffness[0])]
+    sides = sorted(set(q.left_viscosity[1:] + q.left_stiffness[1:]))
+    if (q.left_viscosity and q.left_viscosity[1:] != (q.left_stiffness or q.left_viscosity)[1:]): p.error('--left-viscosity and --left-stiffness: the same faults part the two rocks')
+    if sides: lines += ['rock_boundary = ' + ' '.join(sides)]
     if q.snapshots: lines += ['snapshotTimes = ' + ' '.join('%.10g' % v for v in sorted(q.snapshots))]
     if (traces or joined) and q.relax_bends > 0 and not q.oblique: lines += ['relaxBends = %g' % q.relax_bends] + ['%s_goesOn = %s' % (a, b) for a, b in dict(q.goes_on + q.through).items()]
     if q.flow:
@@ -153,7 +158,7 @@ else:
         T = np.interp(zr, [0, 50, 500], [283.15, 1488.15, 1623.15]); A0 = 1585*np.exp(-41570/T); ar, br = np.interp(zr, [0, 11, 19.3333, 60], [.0135, .03, .07, .07]), np.interp(zr, [0, 10, 11, 19.3333, 60], [.023, .0379, .035, .0375, .0375])
         for n, v in (('ze', rows), ('z', zr), ('A', A0*q.mantle_visc**(-3*ramp((zr - 33)/5))), ('tau', (friction(ar, 50., Vp, f0 - br*np.log(Vp/v0))**-4. + (3e-17/A0)**(-4/3.))**-.25)): put('rock', n, v, v.shape)
         lines += ['rock_nx = %d' % g[0], 'rock_ny = %d' % g[1], 'rock_dx = %.12g' % g[2], 'rock_dy = %.12g' % g[3], 'rock_n = 3']
-        if q.left_viscosity: lines += ['rock_leftViscosity = %.12g' % float(q.left_viscosity[0]), 'rock_boundary = ' + ' '.join(q.left_viscosity[1:])]
+        if q.left_viscosity: lines += ['rock_leftViscosity = %.12g' % float(q.left_viscosity[0])]
     if q.law != 'null': lines += ['fabric_beta = 10', 'fabric_gammaF = %s' % ('9.45e-4' if q.law == 'fab10' else '2.3625e-3'), 'fabric_tauC = %s' % ('9.45e8' if q.law == 'fab10' else '9.45e9'), 'fabric_averageWidth = 0.1']
     if q.law == 'k5': lines += ['cohesion_tauHeal = 3.15e10', 'cohesion_Dheal = 1']
 lines += ['fields = %s' % fields, 'outputDir = %s' % q.out, 'threads = %d' % q.threads]
