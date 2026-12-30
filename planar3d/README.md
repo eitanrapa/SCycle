@@ -1,24 +1,24 @@
 # planar3d
 
-Earthquake cycles in 3D on faults of any strike: flat ones of any dip, bent vertical ones, and ones that join or branch; slip along strike, or in any direction. SCycle solves the antiplane problem, in which nothing
+Earthquake cycles in 3D on faults of any strike and dip: flat ones, bent ones, and ones that join or branch; slip along strike, or in any direction. SCycle solves the antiplane problem, in which nothing
 varies along strike and all faults share one strike; this program is for faults at an angle. It takes over SCycle's friction, the
 creep law of its weak roots and its fabric and cohesion laws. The rock around the faults is elastic, or, in coarse blocks, flows by SCycle's creep law
 as well (`--flow`).
 
-Each fault is a rectangle that reaches down through the ductile crust. Its cells slide by rate-and-state friction and creep by a power
-law at the same shear stress, so the lower part of the rectangle is the fault's root. Slip on one fault changes the shear and the normal
+Each fault is a surface that reaches down through the ductile crust. Its cells slide by rate-and-state friction and creep by a power
+law at the same shear stress, so the lower part of it is the fault's root. Slip on one fault changes the shear and the normal
 stress on all of them.
 
 ## Build and test
 
 ```bash
 make -C planar3d            # planar3d/bin/planar3d: C++17 and a BLAS (Accelerate on macOS; elsewhere e.g. LIBS="-lopenblas -lpthread")
-planar3d/run_tests.sh       # about a minute; needs Python with numpy (PYTHON=...)
+planar3d/run_tests.sh       # two to three minutes on eight cores; needs Python with numpy (PYTHON=...)
 ```
 
 The tests cover the half-space dislocation solution, the fast stress operators against direct sums, the 2D limit against an
-independent program (`test_2d.cpp`) for three sets of laws, for four faults and with flowing rock, the SCEC benchmark BP5-QD against its published results, restarts, and the
-stress that an earthquake puts on the other fault.
+independent program (`test_2d.cpp`) for three sets of laws, for four faults and with flowing rock, the SCEC benchmarks BP5-QD and BP3-QD against their published results, restarts, bent and dipping faults, two different sides, and the
+stress that an earthquake puts on the other fault. `run_tests.sh` begins with the full list. `test_surface_motion.py` needs slipsolve and is run by itself.
 
 ## Run
 
@@ -103,7 +103,7 @@ published: the first unclamped the part of the Çardak fault where the second be
 
 Fields: `ze` (edges of the rows, km down dip, nz + 1 values), `a`, `b`, `Dc`, `sN`, `tau`, `psi`; optional `creepA` (prefactor of the creep law at
 the cell's temperature), `band` (0 to 1: how much of the weakening applies), `creep` (coefficient of further creep, m/s/MPa^n), `Cmax`, `cohesion`; `trace` for a bent fault:
-x, y (km) and strike (degrees) of the middle of each of its nx columns.
+x, y (km) and strike (degrees) of the middle of each of its nx columns; `dip` is then to the right of the strike of each.
 
 ## Slip up and down dip
 
@@ -155,7 +155,8 @@ normal stress, holds the fault back and drives one turned the other way. It woul
 
 - Without `--flow` the rock is elastic: no flow around the roots and no mantle. In SCycle's runs the motion that spreads out in a weak mantle loads the quiet fault;
   here it cannot, which favours one fault keeping all the slip. With `--flow` no fabric or heat in the blocks, and the crust above 21 km is elastic.
-- Bent faults are chains of flat vertical strips; a fault that is bent and dips would need triangles. The first cells of a branch should be at least half a cell from the fault it leaves.
+- Bent faults are chains of flat strips. Where such a fault dips, its surface runs parallel to the trace, farther to the right of it with depth, and its cells get longer or shorter around the bend so that they join: the stress is within 2 % of that of finer strips on the same surface for a bend
+  of 29 degrees over 24 km, and within 1 % of that of triangles on a fault that turns by 40 degrees over some 30 km. The tighter the bend against the cells, the larger the error. The first cells of a branch should be at least half a cell from the fault it leaves.
 - Quasi-dynamic; no heat, no pore pressure. No gravity, so nothing holds back the uplift by a thrust.
 - With flowing rock the steady flow under a fault is that of its slip along strike; the up-dip part goes on below it as a plane, as in elastic rock.
 - The cells must resolve the rupture front: compare a run with one of half the cell size before trusting it.

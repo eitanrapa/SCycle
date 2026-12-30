@@ -104,6 +104,9 @@ struct Fault
   vec    ze, zc;                                          // down-dip distance (km) of the rows' edges (nz + 1) and centres
   double t[3], n[3], sd, cd;
   std::vector<Frame> col;                                 // the middle of every column of cells; a curved fault is a chain of flat strips, one per column
+  // A curved fault that dips: its surface runs parallel to the trace, farther to the right of it with depth, so round a bend its cells get longer (a turn to the left) or shorter: by 1 + turn per km x distance to the right.
+  // With their own lengths the cells still join, but for wedges a few metres wide where the strikes of two columns differ.
+  vec    wide; double w(int i, int r) const { return wide.empty() ? 1 : wide[(size_t)r*nx + i]; }   // length of cell i of row r over dx
   bool   curved = false, joined[2] = {false, false};      // whether another fault takes over at the left (x < 0 along strike), at the right end
   bool   plane() const { return !curved && !joined[0] && !joined[1]; }   // goes on straight on both sides: then slip at one rate on all of its endless plane causes no stress
 
@@ -114,6 +117,7 @@ struct Fault
     zc.resize(nz); for (int k = 0; k < nz; k++) zc[k] = 0.5*(ze[k] + ze[k+1]);
     curved = trace != NULL; col.resize(nx); for (int i = 0; i < nx; i++) { Frame &c = col[i]; if (!trace) { c = {x0 + xs(i)*t[0], y0 + xs(i)*t[1], {t[0], t[1]}, {n[0], n[1], n[2]}}; continue; }
       const double a = (*trace)[3*i + 2]*M_PI/180; c = {(*trace)[3*i], (*trace)[3*i + 1], {cos(a), sin(a)}, {-sin(a)*sd, cos(a)*sd, -cd}}; }
+    wide.clear(); if (curved && cd != 0) { wide.resize((size_t)nx*nz); for (int i = 0; i < nx; i++) { const int a = std::max(0, i - 1), b = std::min(nx - 1, i + 1); double turn = b > a ? ((*trace)[3*b + 2] - (*trace)[3*a + 2])*M_PI/180/((b - a)*dx) : 0; if (std::fabs(turn*(b - a)*dx) > M_PI) turn = 0; for (int r = 0; r < nz; r++) wide[(size_t)r*nx + i] = std::max(.05, 1 + turn*zc[r]*cd); } }
   }
   int    cells() const { return nx*nz; }
   double xs(int i) const { return (i + 0.5 - 0.5*nx)*dx; }                // along strike, 0 in the middle
@@ -293,7 +297,7 @@ public:
   // v: slip or slip rate of f's cells; ends: that of its rows beyond -L/2, then of those beyond L/2, added where given
   void apply(const double *v, double *tau, double *sig, const double *ends = NULL) const {
     const int nx = _f.nx, mx = _S.x.size(), mz = _S.z.size(), px = _R.x.size(), pz = _R.z.size(), kx = _S.ix.k, kz = _S.iz.k; vec w((size_t)mz*nx); fvec q((size_t)mz*mx), o((size_t)2*pz*px);
-    for (int r = 0; r < _f.nz; r++) for (int a = 0; a < kz; a++) { const double g = _S.iz.w[kz*r + a]*(_f.ze[r+1] - _f.ze[r]), *x = v + (size_t)r*nx; if (g == 0) continue; double *y = &w[(size_t)(_S.iz.at[r] + a)*nx]; for (int i = 0; i < nx; i++) y[i] += g*x[i]; }
+    for (int r = 0; r < _f.nz; r++) for (int a = 0; a < kz; a++) { const double g = _S.iz.w[kz*r + a]*(_f.ze[r+1] - _f.ze[r]), *x = v + (size_t)r*nx; if (g == 0) continue; double *y = &w[(size_t)(_S.iz.at[r] + a)*nx]; if (_f.wide.empty()) for (int i = 0; i < nx; i++) y[i] += g*x[i]; else for (int i = 0; i < nx; i++) y[i] += g*_f.w(i, r)*x[i]; }
     for (int j = 0; j < mz; j++) { vec g(mx, 0.); for (int i = 0; i < nx; i++) for (int a = 0; a < kx; a++) g[_S.ix.at[i] + a] += _S.ix.w[kx*i + a]*w[(size_t)j*nx + i]; for (int i = 0; i < mx; i++) q[(size_t)j*mx + i] = (float)g[i]; }
     std::vector<fvec> part(_b.size());                     // blocks into their own results, then added in order, so that the sum does not depend on the threads
     parfor(nThreads(), [&](int p, int e) { for (int t = p; t < e; t++) for (size_t k = t; k < _b.size(); k += nThreads()) { const Block &b = _b[k]; if (!b.rank) continue; const int ns = b.s.n(), M = 2*b.r.n(), n = b.s.x1 - b.s.x0; fvec s(ns), c(b.rank); part[k].resize(M);

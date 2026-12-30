@@ -10,11 +10,11 @@ that goes with that slip. --tables: the layered crust of these slipsolve tables 
 import argparse, os, sys, numpy as np
 from concurrent.futures import ProcessPoolExecutor
 
-def quads_to_mesh(quads):                                       # each quad: two ends of a trace piece (m) and top and bottom depth (m)
+def quads_to_mesh(quads):                                       # each quad: the ends of its top edge, those of its bottom edge in the same order (m), and the depths of the two (m)
     from slipsolve import FaultMesh
     nodes, tris = [], []
-    for (x0, y0), (x1, y1), a, b in quads:
-        i = len(nodes); nodes += [(x0, y0, -a), (x1, y1, -a), (x1, y1, -b), (x0, y0, -b)]; tris += [(i, i + 2, i + 1), (i, i + 3, i + 2)]
+    for p, q, r, s, a, b in quads:
+        i = len(nodes); nodes += [(*p, -a), (*q, -a), (*s, -b), (*r, -b)]; tris += [(i, i + 2, i + 1), (i, i + 3, i + 2)]
     n = np.array(nodes, float); return FaultMesh(n, np.array(tris), np.c_[np.hypot(n[:, 0] - n[0, 0], n[:, 1] - n[0, 1]), n[:, 2]])
 
 _E = {}
@@ -64,24 +64,25 @@ def main():
         nx, nz, dx = int(num(f, 'nx')), int(num(f, 'nz')), num(f, 'dx')*1e3; ze = fld(f, 'ze')*1e3; path = K['fields'] + '/%s_trace.f64' % f
         if os.path.exists(path): tr = np.fromfile(path).reshape(-1, 3)
         else: a = np.radians(num(f, 'strike')); s = (np.arange(nx) + .5 - .5*nx)*dx/1e3; tr = np.c_[num(f, 'x0') + s*np.cos(a), num(f, 'y0') + s*np.sin(a), np.full(nx, np.degrees(a))]
-        c = tr[:, :2]*1e3; d = np.c_[np.cos(np.radians(tr[:, 2])), np.sin(np.radians(tr[:, 2]))]; edge = np.r_[[c[0] - .5*dx*d[0]], .5*(c[1:] + c[:-1]), [c[-1] + .5*dx*d[-1]]]*[1, sgn]; S = slip[:, at:at + nx*nz].reshape(-1, nz, nx)*left; at += nx*nz
+        c = tr[:, :2]*1e3; d = np.c_[np.cos(np.radians(tr[:, 2])), np.sin(np.radians(tr[:, 2]))]; edge = np.r_[[c[0] - .5*dx*d[0]], .5*(c[1:] + c[:-1]), [c[-1] + .5*dx*d[-1]]]; dip = np.radians(num(f, 'dip', 90)); sd, cd = (1., 0.) if num(f, 'dip', 90) == 90 else (np.sin(dip), np.cos(dip)); a = np.radians(tr[:, 2]); a = np.r_[a[0], .5*(a[1:] + a[:-1]), a[-1]]; right = np.c_[np.sin(a), -np.cos(a)]*cd; S = slip[:, at:at + nx*nz].reshape(-1, nz, nx)*left; at += nx*nz
+        pt = lambda i, z, out=0.: tuple((edge[i] + z*right[i] + out*d[0 if i == 0 else -1])*[1, sgn])        # z down dip below edge i of the trace; out: along strike beyond an end
         g = max(1, int(round(q.patch*1e3/dx))); cols = list(range(0, nx, g)); cols = cols[:-1] if len(cols) > 1 and nx - cols[-1] < g/2 else cols; cols += [nx]; lev = [0]
         for i in range(1, nz + 1):
             if i == nz or ze[i] - ze[lev[-1]] >= max(1e3, .22*ze[i]) - 1: lev.append(i)
         h = np.diff(ze)
         for a, b in zip(lev, lev[1:]):
-            for i, j in zip(cols, cols[1:]): near.append((tuple(edge[i]), tuple(edge[j]), ze[a], ze[b], (S[:, a:b, i:j].mean(2)*h[a:b]).sum(1)/h[a:b].sum()))
-        joined = K.get(f + '_joined', ''); deep = ext[:, 2*rows + k]*left; steps = np.array([0, 8, 25, 70, 200, 600, 2000, 6000])*1e3; downs = np.array([ze[-1], 60e3, 150e3, 400e3, 1500e3, 6000e3]); G = max(1, int(round(20e3/dx))); C = list(range(0, nx, G)) + [nx]
+            for i, j in zip(cols, cols[1:]): near.append((pt(i, ze[a]), pt(j, ze[a]), pt(i, ze[b]), pt(j, ze[b]), ze[a]*sd, ze[b]*sd, (S[:, a:b, i:j].mean(2)*h[a:b]).sum(1)/h[a:b].sum()))
+        joined = K.get(f + '_joined', ''); deep = ext[:, 2*rows + k]*left; steps = np.array([0, 8, 25, 70, 200, 600, 2000, 6000])*1e3; downs = np.array([ze[-1]*sd] + [z for z in (60e3, 150e3, 400e3, 1500e3, 6000e3) if z > ze[-1]*sd + 1e3]); G = max(1, int(round(20e3/dx))); C = list(range(0, nx, G)) + [nx]
         for a, b in zip(downs, downs[1:]):
-            for i, j in zip(C, C[1:]): far.append((tuple(edge[i]), tuple(edge[j]), a, b, deep))
-        for side, (o, u) in enumerate(((edge[0], -d[0]*[1, sgn]), (edge[-1], d[-1]*[1, sgn]))):
+            for i, j in zip(C, C[1:]): far.append((pt(i, ze[-1]), pt(j, ze[-1]))*2 + (a, b, deep))                       # below the cells straight down
+        for side, (i, way) in enumerate(((0, -1), (nx, 1))):
             if joined in ('both', ('left', 'right')[side]): continue
             for a, b in zip(steps, steps[1:]):
-                P, Q = o + a*u, o + b*u; P, Q = (Q, P) if side == 0 else (P, Q)
-                for A, B in zip(lev, lev[1:]): E = ext[:, side*rows + row + A:side*rows + row + B]*left; far.append((tuple(P), tuple(Q), ze[A], ze[B], (E*h[A:B]).sum(1)/h[A:B].sum()))
-                for A, B in zip(downs, downs[1:]): far.append((tuple(P), tuple(Q), A, B, deep))
+                if side == 0: a, b = b, a                                                                                # along strike in the same order
+                for A, B in zip(lev, lev[1:]): E = ext[:, side*rows + row + A:side*rows + row + B]*left; far.append((pt(i, ze[A], way*a), pt(i, ze[A], way*b), pt(i, ze[B], way*a), pt(i, ze[B], way*b), ze[A]*sd, ze[B]*sd, (E*h[A:B]).sum(1)/h[A:B].sum()))
+                for A, B in zip(downs, downs[1:]): far.append((pt(i, ze[-1], way*a), pt(i, ze[-1], way*b))*2 + (A, B, deep))
         row += nz
-    jobs = [(('slip'), ([v[:4] for v in part], np.array([v[4] for v in part]).T, xy, tab)) for quads, tab, m in ((near, q.tables, 160), (far, None, 160)) for part in (quads[i:i + m] for i in range(0, len(quads), m))]
+    jobs = [(('slip'), ([v[:6] for v in part], np.array([v[6] for v in part]).T, xy, tab)) for quads, tab, m in ((near, q.tables, 160), (far, None, 160)) for part in (quads[i:i + m] for i in range(0, len(quads), m))]
     if nF:
         gx, gy, bx, by = int(num('', 'rock_nx', 0) or K['rock_nx']), int(K['rock_ny']), float(K['rock_dx'])*1e3, float(K['rock_dy'])*1e3; x0, y0 = float(K.get('rock_x0', 0))*1e3, float(K.get('rock_y0', 0))*1e3; rz = np.fromfile(K['fields'] + '/rock_ze.f64')*1e3; nb = gx*gy*(len(rz) - 1); e = flow.reshape(-1, 6, nb)/np.array([1, 1, 1, 2, 2, 2])[None, :, None]*np.array([1, 1, 1, sgn, 1, sgn])[None, :, None]; big = np.abs(e).max((0, 1)); vol = np.repeat(np.diff(rz), gx*gy); use = np.where(big*vol > 1e-4*(big*vol).max())[0]; boxes = []
         for b in use: j, i, k = b % gy, b//gy % gx, b//gy//gx; X = x0 + (i - .5*gx)*bx; Y = sorted((sgn*(y0 + (j - .5*gy)*by), sgn*(y0 + (j + 1 - .5*gy)*by))); boxes.append(((X, X + bx), tuple(Y), (rz[k], rz[k + 1]), e[:, :, b]))
