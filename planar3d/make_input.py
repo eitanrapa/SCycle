@@ -135,7 +135,8 @@ else:
         w = np.exp(-((z - 8)/(1.5 if q.two_d else 2.))**2 - (0 if q.two_d else ((x + .25*L)/5)**2)) if q.trigger == name else 0*z
         for n, v in (('a', a), ('b', b), ('Dc', q.Dc), ('sN', q.normal_stress), ('tau', tau), ('psi', psi - a*w*np.log(1e-6/Vp)), ('creepA', creepA), ('band', band), ('creep', 0*creepA if q.flow else 20e3*creepA)): put(name, n, v, s)   # creep: rock 20 km wide per fault
         if q.law == 'k5': put(name, 'Cmax', np.interp(z, [0, 11, 12, 500], [q.healing, q.healing, 0, 0]), s)
-        put(name, 'ze', ze, (nz + 1,)); lines += ['%s_y0 = %.12g' % (name, y0), '%s_strike = %.12g' % (name, st)] + (['%s_x0 = %.12g' % (name, x0)] if x0 else []) + (['%s_nx = %d' % (name, n1)] if n1 != nx else []) + (['%s_joined = %s' % (name, joined[name])] if name in joined else []) \
+        put(name, 'ze', ze/np.sin(np.radians(dips.get(name, 90.0))), (nz + 1,))   # down dip; its rows lie at the same depths as those of the other faults
+        lines += ['%s_y0 = %.12g' % (name, y0), '%s_strike = %.12g' % (name, st)] + (['%s_x0 = %.12g' % (name, x0)] if x0 else []) + (['%s_nx = %d' % (name, n1)] if n1 != nx else []) + (['%s_joined = %s' % (name, joined[name])] if name in joined else []) \
             + (['%s_dip = %.12g' % (name, dips[name])] if dips.get(name, 90) != 90 else []) + (['%s_slip = oblique' % name] if name in q.oblique else [])
     lines = (['# one fault; law %s' % q.law, 'faults = A'] if q.single else ['# %d faults; law %s' % (len(faults), q.law), 'faults = ' + ' '.join(f[0] for f in faults)] if q.case == 'several'
               else ['# two faults, strikes %g deg apart, %g km in the middle; law %s' % (q.angle, q.distance, q.law), 'faults = A B']) + lines + ['nx = %d' % nx, 'nz = %d' % nz, 'dx = %.12g' % dx, 'loading = plates', 'plateRate = %g' % Vp, 'plateWidth = 200',
