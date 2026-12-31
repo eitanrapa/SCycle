@@ -45,6 +45,8 @@ struct SteadyFlow
   template <class Prefactor> void solve(double bottom, double base, double n, Prefactor A, double far = 100, double h = .5) {   // A(z): strain rate = A tau^n
     y.clear(); z.clear(); v.clear(); for (double q = 0; q < 20 - 1e-9; q += h) y.push_back(q); for (double q = 20; q < far + 1e-9; q += 4*h) y.push_back(q); const int m = std::max(8, (int)std::lround(base/h)); for (int i = 0; i <= m; i++) z.push_back(base*i/m);
     ny = y.size(); nz = z.size(); const double dz = base/m; int k0 = 0; while (k0 + 1 < nz && z[k0 + 1] <= bottom + .5*dz) k0++;   // the fault's last node
+    std::string file; if (!cacheDir().empty()) { Hash q; for (double x : {bottom, base, n, far, h}) q.add(x); for (int i = 0; i + 1 < nz; i++) q.add((double)A(.5*(z[i] + z[i+1]))); file = q.file("flow"); }
+    if (!file.empty() && Kept::read(file, [&](FILE *q) { v.resize((size_t)nz*ny); return fread(v.data(), 8, v.size(), q) == v.size(); })) return;
     v.assign((size_t)nz*ny, .5); for (int i = k0 + 1; i < nz; i++) for (int j = 0; j < ny; j++) v[(size_t)i*ny + j] = std::min(.5, .025*y[j]);
     const int N = nz*ny, w = nz; vec K((size_t)N*(w + 2)), f(N);                              // band matrix, unknowns column by column of equal distance: half-bandwidth nz + 1
     for (int it = 0; it < 80; it++) { std::fill(K.begin(), K.end(), 0.); std::fill(f.begin(), f.end(), 0.); vec e((size_t)(nz - 1)*(ny - 1)); double least = 1e99;
@@ -57,7 +59,8 @@ struct SteadyFlow
       for (int a = 0; a < N; a++) { double *ra = &K[(size_t)a*(w + 2)]; const int lo = std::max(0, a - w - 1); for (int b = lo; b < a; b++) { const double *rb = &K[(size_t)b*(w + 2)]; const int m = b - std::max(lo, b - w - 1); ra[a - b] = (ra[a - b] - cblas_ddot(m, ra + a - b + 1, 1, rb + 1, 1))/rb[0]; }   // Cholesky
         double s = ra[0]; for (int c = lo; c < a; c++) s -= ra[a - c]*ra[a - c]; ra[0] = sqrt(s); double g = f[a]; for (int c = lo; c < a; c++) g -= ra[a - c]*f[c]; f[a] = g/ra[0]; }
       for (int a = N - 1; a >= 0; a--) { f[a] /= K[(size_t)a*(w + 2)]; for (int c = std::max(0, a - w - 1); c < a; c++) f[c] -= K[(size_t)a*(w + 2) + (a - c)]*f[a]; }
-      double change = 0; for (int i = 0; i < nz; i++) for (int j = 0; j < ny; j++) { double &q = v[(size_t)i*ny + j]; const double x = f[id(i, j)]; change = std::max(change, fabs(x - q)); q = .5*q + .5*x; } if (change < 1e-5) break; } }
+      double change = 0; for (int i = 0; i < nz; i++) for (int j = 0; j < ny; j++) { double &q = v[(size_t)i*ny + j]; const double x = f[id(i, j)]; change = std::max(change, fabs(x - q)); q = .5*q + .5*x; } if (change < 1e-5) break; }
+    if (!file.empty()) Kept::write(file, [&](FILE *q) { return fwrite(v.data(), 8, v.size(), q) == v.size(); }); }
   // strain rates (1/km per unit of slip rate) at distance d >= 0 from the fault and depth q: dv/dd, dv/dz (z down)
   void rates(double d, double q, double &gd, double &gz) const {
     gd = gz = 0; if (d >= y.back() || q >= z.back()) return; const int j = (int)(std::upper_bound(y.begin(), y.end(), d) - y.begin()) - 1, i = std::min(nz - 2, (int)(std::upper_bound(z.begin(), z.end(), q) - z.begin()) - 1); const double a = (d - y[j])/(y[j+1] - y[j]), b = (q - z[i])/(z[i+1] - z[i]);
@@ -108,6 +111,8 @@ public:
     const double far = std::max(std::max(abs(i), abs(j))*1., fabs(g.mid(r) - g.mid(s))/std::max(g.h(r), g.h(s))); const int m = far < 1.6 ? 12 : far < 3.1 ? 4 : 2, n = far < 1.6 ? 4 : 2; const Gauss &G = gauss(n); double t[6][6]; for (int a = 0; a < 6; a++) for (int b = 0; b < 6; b++) k[a][b] = 0;
     for (int u = 0; u < n; u++) for (int v = 0; v < n; v++) for (int w = 0; w < n; w++) { const double P[3] = {(i + G.x[u])*g.dx, (j + G.x[v])*g.dy, -(g.mid(r) + G.x[w]*g.h(r))}, q = 1e3*G.w[u]*G.w[v]*G.w[w]; blockStress(el, P, g.dx, g.dy, g.ze[s], g.ze[s+1], m, t); for (int a = 0; a < 6; a++) for (int b = 0; b < 6; b++) k[a][b] += q*t[a][b]; } }   // 1e3 MPa per GPa
   BlockOperator(const Elasticity &el, const BlockGrid &g) : _g(g), _f(g.nx, g.ny), _m(6*g.nz), _Kx(_f.Nx/2 + 1) {
+    std::string file; if (!cacheDir().empty()) { Hash h; for (double x : {(double)g.nx, (double)g.ny, (double)g.nz, g.dx, g.dy, el.mu, el.nu}) h.add(x); h.add(g.ze); file = h.file("blocks"); }
+    const size_t all_ = (size_t)_Kx*_f.Ky*_m*_m; if (!file.empty() && Kept::read(file, [&](FILE *q) { _K.resize(all_); return fread(_K.data(), 4, all_, q) == all_; })) return;
     const int nx = g.nx, ny = g.ny, nz = g.nz, Nx = _f.Nx, Ny = _f.Ny, Ky = _f.Ky; std::vector<double> R((size_t)nz*nz*nx*ny*36); auto el6 = [&](int r, int s, int i, int j) { return &R[((((size_t)r*nz + s)*nx + i)*ny + j)*36]; };
     parfor(nThreads(), [&](int p, int e) { for (int w = p; w < e; w++) for (int t = w; t < nz*nx; t += nThreads()) { const int s = t/nx, i = t % nx; for (int r = 0; r <= s; r++) for (int j = 0; j < ny; j++) pair(el, g, i, j, r, s, (double (*)[6])el6(r, s, i, j)); } });
     // the work is the same both ways: V_r K_rs(d)[a][b] = V_s K_sr(-d)[b][a]
@@ -118,7 +123,8 @@ public:
         const double px = oddX(a) != oddX(b) ? -1 : 1, py = oddY(a) != oddY(b) ? -1 : 1;
         for (int i = 0; i < nx; i++) for (int j = 0; j < ny; j++) { const double k = el6(r, s, i, j)[6*a + b]; c[(size_t)i*Ny + j] = k; if (i) c[(size_t)(Nx - i)*Ny + j] = px*k; if (j) c[(size_t)i*Ny + Ny - j] = py*k; if (i && j) c[(size_t)(Nx - i)*Ny + Ny - j] = px*py*k; }
         _f.forward(c.data(), Nx, all.data(), Ny, re.data(), im.data()); const double f = turned(a) && turned(b) ? -1 : 1; const vec &z = turned(a) == turned(b) ? re : im;
-        for (int kx = 0; kx < _Kx; kx++) for (int ky = 0; ky < Ky; ky++) _K[(((size_t)kx*Ky + ky)*_m + B)*_m + A] = (float)(f*z[(size_t)kx*Ky + ky]); } }); }
+        for (int kx = 0; kx < _Kx; kx++) for (int ky = 0; ky < Ky; ky++) _K[(((size_t)kx*Ky + ky)*_m + B)*_m + A] = (float)(f*z[(size_t)kx*Ky + ky]); } });
+    if (!file.empty()) Kept::write(file, [&](FILE *q) { return fwrite(_K.data(), 4, all_, q) == all_; }); }
   double megabytes() const { return 4e-6*_K.size(); }
   void apply(const double *e, double *out) const {         // out += K e
     const int nb = _g.nx*_g.ny, Nx = _f.Nx, Ky = _f.Ky; const size_t F = (size_t)Nx*Ky; vec re(F*_m), im(F*_m); std::vector<int> at(_g.nx); for (int i = 0; i < _g.nx; i++) at[i] = i;
@@ -183,12 +189,12 @@ public:
   // left, right: what the flow on each side of the fault is multiplied by (see sides() in planar3d.cpp)
   // rate: of each column, where the fault does not slide at one rate everywhere (loading = rates): the pattern is then that of these rates, and fades within 50 km beyond an open end
   void setPattern(const SteadyFlow &s, double left = 1, double right = 1, const double *rate = NULL) {
-    const int nb = _g.n(), m = _g.nx > 1 ? 4 : 1; pattern.assign((size_t)6*nb, 0.); for (int b = 0; b < nb; b++) { const int j = b % _g.ny, i = b/_g.ny % _g.nx, r = b/_g.ny/_g.nx; double e[6] = {};
-      for (int p = 0; p < m; p++) for (int q = 0; q < 12; q++) { const double x = _g.x(i) + ((p + .5)/m - .5)*_g.dx, y = _g.y(j) + ((q + .5)/12 - .5)*_g.dy; const Frame *o = &_f.col[0]; double d, at = 0;
+    const int nb = _g.n(), m = _g.nx > 1 ? 4 : 1, row = _g.nx*_g.ny; pattern.assign((size_t)6*nb, 0.); parfor(row, [&](int from, int to) { for (int c0 = from; c0 < to; c0++) { const int j = c0 % _g.ny, i = c0/_g.ny;
+      for (int p = 0; p < m; p++) for (int q = 0; q < 12; q++) { const double x = _g.x(i) + ((p + .5)/m - .5)*_g.dx, y = _g.y(j) + ((q + .5)/12 - .5)*_g.dy; const Frame *o = &_f.col[0]; double d, at = 0, size = 1;
         if (rate || _f.curved || _f.joined[0] || _f.joined[1]) { double best = 1e99; for (const Frame &c : _f.col) { const double g = pow(x - c.x, 2) + pow(y - c.y, 2); if (g < best) { best = g; o = &c; } } at = (x - o->x)*o->t[0] + (y - o->y)*o->t[1]; if ((o == &_f.col.front() && _f.joined[0] && at < -.5*_f.dx) || (o == &_f.col.back() && _f.joined[1] && at > .5*_f.dx)) continue; }
-        d = -(x - o->x)*o->t[1] + (y - o->y)*o->t[0] + _f.ze[_f.nz]*_f.cd; double n = 0, v = 0; for (int k = 0; k < 4; k++) { double gd, gz; s.rates(fabs(d), _g.ze[r] + (k + .5)/4*_g.h(r), gd, gz); n += gd; v += d < 0 ? -gz : gz; }
-        if (rate) { const double over = (o == &_f.col.front() ? -at : o == &_f.col.back() ? at : 0) - .5*_f.dx, r = rate[o - &_f.col[0]]*(over <= 0 ? 1 : over < 50 ? .5*(1 + cos(M_PI*over/50)) : 0); n *= r; v *= r; }
-        n *= 1e-3/(48*m)*(d < 0 ? right : left); v *= -1e-3/(48*m)*(d < 0 ? right : left); const double c = o->t[0], w = o->t[1]; e[0] -= c*w*n; e[1] += c*w*n; e[3] += (c*c - w*w)*n; e[4] += c*v; e[5] += w*v; }   // u = t v(n.x, z), per m; z up
-      for (int a = 0; a < 6; a++) pattern[(size_t)a*nb + b] = e[a]; } }
+        if (rate) { const double over = (o == &_f.col.front() ? -at : o == &_f.col.back() ? at : 0) - .5*_f.dx; size = rate[o - &_f.col[0]]*(over <= 0 ? 1 : over < 50 ? .5*(1 + cos(M_PI*over/50)) : 0); }
+        d = -(x - o->x)*o->t[1] + (y - o->y)*o->t[0] + _f.ze[_f.nz]*_f.cd; const double c = o->t[0], w = o->t[1];
+        for (int r = 0; r < _g.nz; r++) { double n = 0, v = 0; for (int k = 0; k < 4; k++) { double gd, gz; s.rates(fabs(d), _g.ze[r] + (k + .5)/4*_g.h(r), gd, gz); n += gd; v += d < 0 ? -gz : gz; }
+          n *= size*1e-3/(48*m)*(d < 0 ? right : left); v *= -size*1e-3/(48*m)*(d < 0 ? right : left); double *e = &pattern[(size_t)r*row + c0]; e[0] -= c*w*n; e[nb] += c*w*n; e[3*(size_t)nb] += (c*c - w*w)*n; e[4*(size_t)nb] += c*v; e[5*(size_t)nb] += w*v; } } } }); }   // u = t v(n.x, z), per m; z up
 };
 #endif

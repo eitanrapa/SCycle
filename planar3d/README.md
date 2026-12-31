@@ -102,6 +102,8 @@ published: the first unclamped the part of the Çardak fault where the second be
 | `creepN`, `bandWidth`, `bandTaper`, `bandFactor`, `bandPoints` | the root: exponent, width and edge (km), weakening of the prefactor, points across half of it (3, 2, 0.5, 1000, 30) |
 | `fabric_beta`, `fabric_gammaF`, `fabric_tauC`, `fabric_averageWidth` | the fabric law of SCycle (off; seconds, km) |
 | `cohesion_tauHeal`, `cohesion_Dheal` | cohesion that heals to the field `Cmax` (off; seconds, m) |
+| `rock_background` | with `loading = rates`: shear rate of the whole region along the plate motion (1/s, engineering strain) that comes on top of the steady flow under the faults, for faults that are not in the run. It keeps the rock away from them from being too stiff (0) |
+| `cache` | a directory in which the stress operators are kept for other runs with the same geometry, grid of blocks and flow law (none). They are named by a hash of what they are made from, and the directory can be deleted at any time |
 | `tolerance`, `maxTime`, `maxSteps`, `seriesEvery`, `eventStart`, `eventEnd`, `threads`, `strideCheckpoint` | (1e-4, years, -, 0.5 yr, 1e-2 and 1e-3 m/s, 1, 5000) |
 
 Fields: `ze` (edges of the rows, km down dip, nz + 1 values), `a`, `b`, `Dc`, `sN`, `tau`, `psi`; optional `creepA` (prefactor of the creep law at

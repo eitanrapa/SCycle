@@ -1,8 +1,21 @@
 #ifndef HMATRIX_HPP_INCLUDED
 #define HMATRIX_HPP_INCLUDED
+#include <cstdint>
 #include <functional>
 #include <map>
+#include <string>
+#include <unistd.h>
 #include "elastic.hpp"
+
+// Operators that take long to make can be kept in a directory (key `cache` of planar3d) for the next run with the same geometry: a file per operator, named by a hash of what it is made from
+inline std::string &cacheDir() { static std::string d; return d; }
+struct Hash { uint64_t a = 14695981039346656037ULL, b = 1099511628211ULL; void add(const void *p, size_t n) { const unsigned char *c = (const unsigned char *)p; for (size_t i = 0; i < n; i++) { a = (a ^ c[i])*1099511628211ULL; b = (b + c[i] + 1)*6364136223846793005ULL; b ^= b >> 29; } } void add(double x) { add(&x, 8); } void add(const vec &v) { add((double)v.size()); add(v.data(), 8*v.size()); }
+  std::string file(const char *kind) const { char w[80]; snprintf(w, sizeof w, "/%s_%016llx%016llx.bin", kind, (unsigned long long)a, (unsigned long long)b); return cacheDir() + w; } };
+struct Kept                                                 // whole or not at all: written beside it and renamed
+{
+  static bool read(const std::string &file, const std::function<bool(FILE *)> &get) { if (cacheDir().empty()) return false; FILE *f = fopen(file.c_str(), "rb"); if (!f) return false; const bool ok = get(f) && fgetc(f) == EOF; fclose(f); return ok; }
+  static void write(const std::string &file, const std::function<bool(FILE *)> &put) { if (cacheDir().empty()) return; const std::string t = file + "." + std::to_string(getpid()); FILE *f = fopen(t.c_str(), "wb"); if (!f) return; const bool ok = put(f); if (fclose(f) == 0 && ok) rename(t.c_str(), file.c_str()); else remove(t.c_str()); }
+};
 
 // Elements in space: centres and radii (km)
 struct Cloud { vec p, r; int n() const { return r.size(); } void add(double x, double y, double z, double radius) { p.push_back(x); p.push_back(y); p.push_back(z); r.push_back(radius); } };
@@ -33,8 +46,9 @@ private:
       std::sort(t.order.begin() + a.begin, t.order.begin() + mid); std::sort(t.order.begin() + mid, t.order.begin() + a.end);
       t.node[k].kid = t.node.size(); t.node.push_back(box(c, t, a.begin, mid)); t.node.push_back(box(c, t, mid, a.end)); } }
   static Node box(const Cloud &c, const Tree &t, int b, int e) { Node k; k.begin = b; k.end = e; k.kid = -1; for (int d = 0; d < 3; d++) { k.lo[d] = 1e99; k.hi[d] = -1e99; for (int i = b; i < e; i++) { const int j = t.order[i]; k.lo[d] = std::min(k.lo[d], c.p[3*j + d] - c.r[j]); k.hi[d] = std::max(k.hi[d], c.p[3*j + d] + c.r[j]); } } return k; }
+  static double gap(const Node &a, const Node &b) { double d2 = 0; for (int d = 0; d < 3; d++) d2 += pow(std::max(0., std::max(a.lo[d] - b.hi[d], b.lo[d] - a.hi[d])), 2); return sqrt(d2); }
   void divide(int r, int s) {
-    const Node &a = _R.node[r], &b = _S.node[s]; double d2 = 0; for (int d = 0; d < 3; d++) d2 += pow(std::max(0., std::max(a.lo[d] - b.hi[d], b.lo[d] - a.hi[d])), 2);
+    const Node &a = _R.node[r], &b = _S.node[s]; const double d2 = pow(gap(a, b), 2);
     const double la = a.size(), lb = b.size(); if (std::min(la, lb) <= _eta*sqrt(d2) && d2 > 0) { _b.push_back({r, s, 0, {}, {}}); return; }
     const bool ha = a.kid >= 0 && (la >= .7*lb || b.kid < 0), hb = b.kid >= 0 && (lb >= .7*la || a.kid < 0); if (!ha && !hb) { _b.push_back({r, s, -1, {}, {}}); return; }
     const int ka = a.kid, kb = b.kid; for (int i = 0; i < (ha ? 2 : 1); i++) for (int j = 0; j < (hb ? 2 : 1); j++) divide(ha ? ka + i : r, hb ? kb + j : s); }
@@ -72,10 +86,15 @@ public:
     if (!_m || !_n) return;
     grow(R, _R); grow(S, _S); divide(0, 0); auto cost = [&](const Block &b) { const Node &p = _R.node[b.r], &q = _S.node[b.s]; const double m = p.end - p.begin, n = q.end - q.begin; return b.rank < 0 ? m*n : 30*(m + n); };
     std::sort(_b.begin(), _b.end(), [&](const Block &p, const Block &q) { const double u = cost(p), v = cost(q); return u > v || (u == v && (p.r < q.r || (p.r == q.r && p.s < q.s))); });
+    std::string file; if (!cacheDir().empty() && (double)_m*_n > 1e4) { Hash h; for (const vec *v : {&R.p, &R.r, &S.p, &S.r}) h.add(*v); for (double x : {(double)mr, (double)ms, tol, eta, (double)leaf, floor, (double)squeeze}) h.add(x); vec k(mr*ms); unsigned long long seed = 7;   // the kernel itself: some of its values
+      for (int t = 0; t < 200; t++) { seed = seed*6364136223846793005ULL + 1442695040888963407ULL; f((int)((seed >> 33) % _m), (int)((seed >> 21) % _n), k.data()); h.add(k); } file = h.file("matrix"); }
+    if (!file.empty() && Kept::read(file, [&](FILE *q) { for (Block &b : _b) { int z[3]; if (fread(z, 4, 3, q) != 3 || z[1] < 0 || z[2] < 0) return false; b.rank = z[0]; b.A.resize(z[1]); b.B.resize(z[2]); if (fread(b.A.data(), 4, z[1], q) != (size_t)z[1] || fread(b.B.data(), 4, z[2], q) != (size_t)z[2]) return false; } return true; })) return;
+    if (!file.empty()) for (Block &b : _b) { const Node &p = _R.node[b.r], &q = _S.node[b.s]; if (b.rank >= 0 || !b.A.empty()) { b.rank = std::min(p.size(), q.size()) <= _eta*gap(p, q) && gap(p, q) > 0 ? 0 : -1; b.A.clear(); b.B.clear(); } }   // a file that broke off: as if there were none
     vec rms(_b.size(), 0.); vec k(mr*ms); for (size_t t = 0; t < _b.size(); t++) { const Node &p = _R.node[_b[t].r], &q = _S.node[_b[t].s]; for (int c = 0; c < 9; c++) { f(_R.order[p.begin + (p.end - p.begin - 1)*(c % 3)/2], _S.order[q.begin + (q.end - q.begin - 1)*(c/3)/2], k.data()); for (double x : k) rms[t] += x*x/9/(mr*ms); } rms[t] = sqrt(rms[t]); }
     std::vector<int> o(_b.size()); for (size_t t = 0; t < o.size(); t++) o[t] = t; std::sort(o.begin(), o.end(), [&](int p, int q) { return rms[p] < rms[q]; }); double typical = 0, sum = 0;   // the median over all entries
     for (int t : o) { const Node &p = _R.node[_b[t].r], &q = _S.node[_b[t].s]; sum += (double)(p.end - p.begin)*(q.end - q.begin); typical = rms[t]; if (sum > .5*_m*_n) break; }
-    parfor(nThreads(), [&](int p, int q) { for (int w = p; w < q; w++) for (size_t t = w; t < _b.size(); t += nThreads()) { if (_b[t].rank < 0 && squeeze) _b[t].rank = 0; if (_b[t].rank < 0) fill(f, _b[t]); else compress(f, _b[t], std::max(floor, tol*std::max(typical, rms[t]))); } }); }
+    parfor(nThreads(), [&](int p, int q) { for (int w = p; w < q; w++) for (size_t t = w; t < _b.size(); t += nThreads()) { if (_b[t].rank < 0 && squeeze) _b[t].rank = 0; if (_b[t].rank < 0) fill(f, _b[t]); else compress(f, _b[t], std::max(floor, tol*std::max(typical, rms[t]))); } });
+    if (!file.empty()) Kept::write(file, [&](FILE *q) { bool ok = true; for (const Block &b : _b) { const int z[3] = {b.rank, (int)b.A.size(), (int)b.B.size()}; ok = ok && fwrite(z, 4, 3, q) == 3 && fwrite(b.A.data(), 4, b.A.size(), q) == b.A.size() && fwrite(b.B.data(), 4, b.B.size(), q) == b.B.size(); } return ok; }); }
   double megabytes() const { double s = 0; for (const Block &b : _b) s += 4e-6*(b.A.size() + b.B.size()); return s; }
   int blocks() const { return _b.size(); }
   int rank() const { int s = 0; for (const Block &b : _b) s = std::max(s, b.rank); return s; }
