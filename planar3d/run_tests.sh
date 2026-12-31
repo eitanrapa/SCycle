@@ -13,10 +13,11 @@
 #   14 rock of three times the viscosity on one side of a fault: how the steady flow below the fault divides between the sides, and that the rock of a run follows,
 #   15 a stretch of a fault that creeps, 16 a bent fault that dips against the sum of strips laid on its surface, 17 rock of another rigidity on one side: the clamping that slip causes, against the solution
 #   for two half-planes, on one fault and across a joint, 18 the stress that a given slip puts on the blocks of rock (planar3d run.in stress) against the sum over all cells (coulomb)
+#   19 every fault loaded at its own long-term rate, the steady state late in a cycle, and earthquakes put in at their dates (test_rates.py)
 # surface_motion.py needs slipsolve and has its own test, test_surface_motion.py
 set -u
 here=$(cd "$(dirname "$0")" && pwd); work=${1:-$(mktemp -d)}; py=${PYTHON:-$HOME/venvs/scycle/bin/python}; export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1; bad=0
-make -s -C "$here" tests || exit 1; b=$here/bin; mkdir -p "$work"; rm -rf "$work"/{null,fab10,k5,four,flow,line,plain,bp3,free,bp5,whole,parts,stress,plates,strong,halves,none,bend,odd,sides,creep,dips,stiff,stiff2,blocks}
+make -s -C "$here" tests || exit 1; b=$here/bin; mkdir -p "$work"; rm -rf "$work"/{null,fab10,k5,four,flow,line,plain,bp3,free,bp5,whole,parts,stress,plates,strong,halves,none,bend,odd,sides,creep,dips,stiff,stiff2,blocks} "$work"/rates_*
 gen() { "$py" "$here/make_input.py" "$@" > /dev/null || exit 1; }
 for l in null fab10 k5; do gen two --two-d --dx 0.2 --Dc 0.02 --years 1200 --law $l --out "$work/$l"; done
 gen several --two-d --offsets -30 -10 10 30 --years 1000 --out "$work/four"; gen two --two-d --exterior 1 --years 900 --flow --set rock_patch=0.5 --out "$work/flow"; gen several --offsets 3 --strikes 0 --length 80 --dx 0.8 --Dc 0.03 --years 1 --exterior 1 --set maxSteps=900 --out "$work/plain"; gen several --offsets 3 --trace A -40 3 40 3 --dx 0.8 --Dc 0.03 --years 1 --exterior 1 --set maxSteps=900 --out "$work/line"; gen bp3 --dip 60 --dx 0.1 --years 640 --out "$work/bp3"; gen two --two-d --dx 0.2 --Dc 0.02 --years 1200 --law k5 --set A_slip=oblique --set B_slip=oblique --out "$work/free"
@@ -33,7 +34,8 @@ gen bp5 --years 1000 --out "$work/bp5"; gen two --length 40 --dx 0.8 --Dc 0.08 -
 ("$b/planar3d" "$work/creep/run.in" > "$work/creep.log"; "$b/planar3d" "$work/bp3/run.in" > "$work/bp3.log"; "$b/test_oblique" > "$work/oblique.log"; "$b/planar3d" "$work/free/run.in" > "$work/free.log") &
 ("$b/test_rock" > "$work/rock.log"; "$b/planar3d" "$work/bp5/run.in" > "$work/bp5.log"; "$b/planar3d" "$work/plates/run.in" > "$work/plates.log"; "$b/planar3d" "$work/strong/run.in" > "$work/strong.log"; "$b/planar3d" "$work/halves/run.in" > "$work/halves.log") &
 ("$b/planar3d" "$work/whole/run.in" > "$work/whole.log"; "$b/planar3d" "$work/parts/run.in" > "$work/parts.log"; sed -i.bak -e 's/^maxSteps.*//' "$work/parts/run.in"; "$b/planar3d" "$work/parts/run.in" >> "$work/parts.log"; "$b/test_elastic" > "$work/elastic.log") &
-wait
+("$py" "$here/test_rates.py" "$b" "$work" > "$work/rates.log" 2>&1; echo "exit $?" >> "$work/rates.log") &
+wait; grep -E "^(ok|FAILED)" "$work/rates.log"; [ "$(tail -1 "$work/rates.log")" = "exit 0" ] || { echo "FAILED  rates"; bad=1; }
 cp -R "$work/whole" "$work/none"; "$py" -c "import numpy as np, sys; p = sys.argv[1]; c = np.fromfile(p + '/checkpoint.bin'); N = int(c[2]); c[12 + N + 5] = float('nan'); c[4] = 0.; c.tofile(p + '/checkpoint.bin')" "$work/none"; sed -i.bak "s#^outputDir.*#outputDir = $work/none#" "$work/none/run.in"; "$b/planar3d" "$work/none/run.in" > "$work/none.log" 2>&1; [ $? != 0 ] && grep -q "time step too small" "$work/none.log" && echo "ok      a number that is none stops the run" || { echo "FAILED  a number that is none stops the run"; bad=1; }
 for t in okada elastic rock surface oblique; do tail -1 "$work/$t.log" | grep -q "all checks passed" && echo "ok      $t" || { echo "FAILED  $t"; bad=1; }; done
 "$py" - "$work" "$b" <<'PY' || bad=1

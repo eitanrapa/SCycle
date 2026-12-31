@@ -89,7 +89,8 @@ published: the first unclamped the part of the Çardak fault where the second be
 | `x0`, `y0`, `top`, `strike`, `dip` | middle of the top edge (km); degrees counterclockwise from the plate motion; degrees, down to the right of strike (0, 0, 0, 0, 90) |
 | `<fault>_joined` | `left`, `right` or `both`: another fault takes over at that end (x < 0 along strike: left), so nothing goes on beyond it |
 | `mu`, `nu`, `rho`, `f0`, `v0` | GPa, -, g/cm^3, -, m/s (30, 0.25, 3, 0.6, 1e-6) |
-| `loading` | `plates`: see below; `backslip`: one fault that slides at `plateRate` everywhere outside the rectangle |
+| `loading` | `plates`: see below; `backslip`: one fault that slides at `plateRate` everywhere outside the rectangle; `rates`: every fault has its own long-term rate, see below |
+| `imposed` | with `loading = rates`: a file with earthquakes to put in at their dates, see below |
 | `plateRate`, `plateWidth`, `exteriorTime` | m/s, km, years (1e-9, 200, 100) |
 | `exteriorByDepth` | 1: beyond its ends a fault goes on at each depth's own rate; 0: at one rate for all depths, as in runs before 2026-12-28 (1) |
 | `exteriorBySide` | 1: beyond each end a fault goes on after its nearer half; 0: on both sides after its whole length (1) |
@@ -106,6 +107,19 @@ published: the first unclamped the part of the Çardak fault where the second be
 Fields: `ze` (edges of the rows, km down dip, nz + 1 values), `a`, `b`, `Dc`, `sN`, `tau`, `psi`; optional `creepA` (prefactor of the creep law at
 the cell's temperature), `band` (0 to 1: how much of the weakening applies), `creep` (coefficient of further creep, m/s/MPa^n), `Cmax`, `cohesion`; `trace` for a bent fault:
 x, y (km) and strike (degrees) of the middle of each of its nx columns; `dip` is then to the right of the strike of each.
+
+## Every fault at its own rate
+
+`loading = rates` takes the long-term rate of every fault as given, as a block model has it: `<fault>_rate.f64` holds one value for each of the nx columns (m/s, left-lateral below 0; the shear stress of such a fault is below 0 too). Slip at these rates
+strains nothing, around bends and junctions either, and the rock that flows does so steadily with it; only what the slip and the flow depart from it loads anything. Faults may be bent and joined, but slip along strike only. `plateWidth`,
+`exteriorTime` and `relaxBends` do not apply (`make_input.py --relax-bends 0`), and nothing goes on beyond the ends of a fault or below it. The ground moves as the given rates say, plus what the departures add.
+
+`planar3d run.in steady` works out the state late in a cycle in which the stress changes no more where the faults creep and in the rock, while all cells with a < b hold. `steady.f64` in `outputDir` gets the slip rate of every cell (m/s), the rates of
+its shear and normal stress (MPa/s) and the flow of the blocks (1/s). Creep near a locked part is then far slower than the long-term rate (0.38 of it at 20 km under an endless fault that holds above 12 km), slower than real faults are before their
+next earthquake: those still relax from the last one.
+
+`imposed = FILE` puts earthquakes in at their dates: lines of `YEAR slip PATH [FACTOR]`, where PATH has the slip of every cell (m, doubles, faults in order, as for `planar3d run.in stress`), or `YEAR stress PATH [FACTOR]` for an earthquake on a fault
+that is not in the run: its change of the shear stress of all cells, then of their normal stress, then the six stresses of the blocks (MPa). They are not in `events.csv`. Checked in `test_rates.py`.
 
 ## Slip up and down dip
 

@@ -54,7 +54,7 @@ struct SteadyFlow
       for (int i = 0; i + 1 < nz; i++) for (int j = 0; j + 1 < ny; j++) { const double q = std::min(e[(size_t)i*(ny-1) + j], 1e9*least), b = y[j+1] - y[j], ky = q*dz/b/6, kz = q*b/dz/6; const int I[4] = {i, i, i+1, i+1}, J[4] = {j, j+1, j, j+1};
         for (int a = 0; a < 4; a++) { if (fixed(I[a], J[a])) continue; for (int c = 0; c < 4; c++) { const double s = KY[a][c]*ky + KZ[a][c]*kz; if (fixed(I[c], J[c])) f[id(I[a], J[a])] -= s*(J[c] == 0 ? (I[c] <= k0 ? .5 : 0.) : .5); else put(id(I[a], J[a]), id(I[c], J[c]), s); } } }
       for (int i = 0; i < nz; i++) for (int j : {0, ny - 1}) { K[(size_t)id(i, j)*(w + 2)] = 1; f[id(i, j)] = j == 0 ? (i <= k0 ? .5 : 0.) : .5; }
-      for (int a = 0; a < N; a++) { double *ra = &K[(size_t)a*(w + 2)]; const int lo = std::max(0, a - w - 1); for (int b = lo; b < a; b++) { const double *rb = &K[(size_t)b*(w + 2)]; double s = ra[a - b]; for (int c = std::max(lo, b - w - 1); c < b; c++) s -= ra[a - c]*rb[b - c]; ra[a - b] = s/rb[0]; }   // Cholesky
+      for (int a = 0; a < N; a++) { double *ra = &K[(size_t)a*(w + 2)]; const int lo = std::max(0, a - w - 1); for (int b = lo; b < a; b++) { const double *rb = &K[(size_t)b*(w + 2)]; const int m = b - std::max(lo, b - w - 1); ra[a - b] = (ra[a - b] - cblas_ddot(m, ra + a - b + 1, 1, rb + 1, 1))/rb[0]; }   // Cholesky
         double s = ra[0]; for (int c = lo; c < a; c++) s -= ra[a - c]*ra[a - c]; ra[0] = sqrt(s); double g = f[a]; for (int c = lo; c < a; c++) g -= ra[a - c]*f[c]; f[a] = g/ra[0]; }
       for (int a = N - 1; a >= 0; a--) { f[a] /= K[(size_t)a*(w + 2)]; for (int c = std::max(0, a - w - 1); c < a; c++) f[c] -= K[(size_t)a*(w + 2) + (a - c)]*f[a]; }
       double change = 0; for (int i = 0; i < nz; i++) for (int j = 0; j < ny; j++) { double &q = v[(size_t)i*ny + j]; const double x = f[id(i, j)]; change = std::max(change, fabs(x - q)); q = .5*q + .5*x; } if (change < 1e-5) break; } }
@@ -181,11 +181,13 @@ public:
   // the steady flow at the blocks: means over 4 x 12 x 4 points. v is the velocity along strike of the side to the left of strike, so the strain rates are n t and t z. For a bent fault: by the
   // distance from the nearest point of its trace, which goes on straight beyond an open end; what lies beyond a joined end belongs to the other fault
   // left, right: what the flow on each side of the fault is multiplied by (see sides() in planar3d.cpp)
-  void setPattern(const SteadyFlow &s, double left = 1, double right = 1) {
+  // rate: of each column, where the fault does not slide at one rate everywhere (loading = rates): the pattern is then that of these rates, and fades within 50 km beyond an open end
+  void setPattern(const SteadyFlow &s, double left = 1, double right = 1, const double *rate = NULL) {
     const int nb = _g.n(), m = _g.nx > 1 ? 4 : 1; pattern.assign((size_t)6*nb, 0.); for (int b = 0; b < nb; b++) { const int j = b % _g.ny, i = b/_g.ny % _g.nx, r = b/_g.ny/_g.nx; double e[6] = {};
       for (int p = 0; p < m; p++) for (int q = 0; q < 12; q++) { const double x = _g.x(i) + ((p + .5)/m - .5)*_g.dx, y = _g.y(j) + ((q + .5)/12 - .5)*_g.dy; const Frame *o = &_f.col[0]; double d, at = 0;
-        if (_f.curved || _f.joined[0] || _f.joined[1]) { double best = 1e99; for (const Frame &c : _f.col) { const double g = pow(x - c.x, 2) + pow(y - c.y, 2); if (g < best) { best = g; o = &c; } } at = (x - o->x)*o->t[0] + (y - o->y)*o->t[1]; if ((o == &_f.col.front() && _f.joined[0] && at < -.5*_f.dx) || (o == &_f.col.back() && _f.joined[1] && at > .5*_f.dx)) continue; }
+        if (rate || _f.curved || _f.joined[0] || _f.joined[1]) { double best = 1e99; for (const Frame &c : _f.col) { const double g = pow(x - c.x, 2) + pow(y - c.y, 2); if (g < best) { best = g; o = &c; } } at = (x - o->x)*o->t[0] + (y - o->y)*o->t[1]; if ((o == &_f.col.front() && _f.joined[0] && at < -.5*_f.dx) || (o == &_f.col.back() && _f.joined[1] && at > .5*_f.dx)) continue; }
         d = -(x - o->x)*o->t[1] + (y - o->y)*o->t[0] + _f.ze[_f.nz]*_f.cd; double n = 0, v = 0; for (int k = 0; k < 4; k++) { double gd, gz; s.rates(fabs(d), _g.ze[r] + (k + .5)/4*_g.h(r), gd, gz); n += gd; v += d < 0 ? -gz : gz; }
+        if (rate) { const double over = (o == &_f.col.front() ? -at : o == &_f.col.back() ? at : 0) - .5*_f.dx, r = rate[o - &_f.col[0]]*(over <= 0 ? 1 : over < 50 ? .5*(1 + cos(M_PI*over/50)) : 0); n *= r; v *= r; }
         n *= 1e-3/(48*m)*(d < 0 ? right : left); v *= -1e-3/(48*m)*(d < 0 ? right : left); const double c = o->t[0], w = o->t[1]; e[0] -= c*w*n; e[1] += c*w*n; e[3] += (c*c - w*w)*n; e[4] += c*v; e[5] += w*v; }   // u = t v(n.x, z), per m; z up
       for (int a = 0; a < 6; a++) pattern[(size_t)a*nb + b] = e[a]; } }
 };
